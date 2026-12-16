@@ -56,45 +56,60 @@ namespace ChoETL
         private readonly int nativeErrorCode;
 
         // Methods
+#if !NET5_0_OR_GREATER
         [SecurityPermission(SecurityAction.LinkDemand, Flags = SecurityPermissionFlag.UnmanagedCode)]
+#endif
         public ChoWin32Exception()
             : this(Marshal.GetLastWin32Error())
         {
         }
 
+#if !NET5_0_OR_GREATER
         [SecurityPermission(SecurityAction.LinkDemand, Flags = SecurityPermissionFlag.UnmanagedCode)]
+#endif
         public ChoWin32Exception(int error)
             : this(error, GetErrorMessage(error), true)
         {
         }
 
+#if !NET5_0_OR_GREATER
         [SecurityPermission(SecurityAction.LinkDemand, Flags = SecurityPermissionFlag.UnmanagedCode)]
+#endif
         public ChoWin32Exception(string message)
             : this(Marshal.GetLastWin32Error(), GetErrorMessage(Marshal.GetLastWin32Error(), message), true)
         {
         }
 
+#if !NET5_0_OR_GREATER
         [SecurityPermission(SecurityAction.LinkDemand, Flags = SecurityPermissionFlag.UnmanagedCode)]
+#endif
         public ChoWin32Exception(int error, string message)
             : base(GetErrorMessage(error, message))
         {
             this.nativeErrorCode = error;
         }
 
+#if !NET5_0_OR_GREATER
         [SecurityPermission(SecurityAction.LinkDemand, Flags = SecurityPermissionFlag.UnmanagedCode)]
+#endif
         public ChoWin32Exception(string message, Exception innerException)
             : base(GetErrorMessage(Marshal.GetLastWin32Error(), message), innerException)
         {
             this.nativeErrorCode = Marshal.GetLastWin32Error();
         }
 
+#if !NET5_0_OR_GREATER
         [SecurityPermission(SecurityAction.LinkDemand, Flags = SecurityPermissionFlag.UnmanagedCode)]
+#endif
         private ChoWin32Exception(int error, string message, bool dummy)
             : base(message)
         {
             this.nativeErrorCode = error;
         }
 
+#if NET8_0_OR_GREATER
+        [Obsolete("This API supports obsolete formatter-based serialization. It should not be called or extended by application code.", DiagnosticId = "SYSLIB0051", UrlFormat = "https://aka.ms/dotnet-warnings/{0}")]
+#endif
         protected ChoWin32Exception(SerializationInfo info, StreamingContext context)
             : base(info, context)
         {
@@ -150,7 +165,12 @@ namespace ChoETL
             return lastErrMsg;
         }
 
+#if !NET5_0_OR_GREATER
         [SecurityPermission(SecurityAction.Demand, SerializationFormatter = true)]
+#endif
+#if NET8_0_OR_GREATER
+        [Obsolete("This API supports obsolete formatter-based serialization. It should not be called or extended by application code.", DiagnosticId = "SYSLIB0051", UrlFormat = "https://aka.ms/dotnet-warnings/{0}")]
+#endif
         public override void GetObjectData(SerializationInfo info, StreamingContext context)
         {
             if (info == null)

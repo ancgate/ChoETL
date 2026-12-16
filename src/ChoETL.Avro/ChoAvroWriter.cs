@@ -502,7 +502,6 @@ namespace ChoETL
 
             DataTable schemaTable = dt;
 
-            int ordinal = 0;
             if (Configuration.AvroRecordFieldConfigurations.IsNullOrEmpty())
             {
                 string colName = null;

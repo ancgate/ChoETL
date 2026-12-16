@@ -35,7 +35,9 @@ namespace ChoETL
             new DataTableConverter(),
             new DiscriminatedUnionConverter(),
             new KeyValuePairConverter(),
+#pragma warning disable CS0618 // BsonObjectIdConverter is obsolete in Newtonsoft.Json but stays registered so BsonObjectId values keep serializing
             new BsonObjectIdConverter(),
+#pragma warning restore CS0618
             new RegexConverter()
         };
 
@@ -134,7 +136,7 @@ namespace ChoETL
                         fc = dict[property.UnderlyingName] as ChoFileRecordFieldConfiguration;
                         if (CanIncludeConverter(pd))
                         {
-                            property.Converter = property.MemberConverter = new ChoContractResolverJsonConverter(fc, _configuration.Culture,
+                            property.Converter = new ChoContractResolverJsonConverter(fc, _configuration.Culture,
                                 property.PropertyType, _configuration.ObjectValidationMode, member)
                             {
                                 Configuration = _configuration as ChoFileRecordConfiguration,
@@ -158,7 +160,7 @@ namespace ChoETL
                     fc = rfc.OfType<IChoJSONRecordFieldConfiguration>().First(f => f.DeclaringMember == propertyFullName) as ChoFileRecordFieldConfiguration;
                     if (CanIncludeConverter(pd))
                     {
-                        property.Converter = property.MemberConverter = new ChoContractResolverJsonConverter(fc, _configuration.Culture, property.PropertyType, _configuration.ObjectValidationMode, member)
+                        property.Converter = new ChoContractResolverJsonConverter(fc, _configuration.Culture, property.PropertyType, _configuration.ObjectValidationMode, member)
                         {
                             Configuration = _configuration as ChoFileRecordConfiguration,
                             Reader = Reader,
@@ -175,7 +177,7 @@ namespace ChoETL
                     fc = rfc.First(f => f.Name == propertyName) as ChoFileRecordFieldConfiguration;
                     if (CanIncludeConverter(pd))
                     {
-                        property.Converter = property.MemberConverter = new ChoContractResolverJsonConverter(fc, _configuration.Culture, property.PropertyType, _configuration.ObjectValidationMode, member)
+                        property.Converter = new ChoContractResolverJsonConverter(fc, _configuration.Culture, property.PropertyType, _configuration.ObjectValidationMode, member)
                         {
                             Configuration = _configuration as ChoFileRecordConfiguration,
                             Reader = Reader,
@@ -242,7 +244,7 @@ namespace ChoETL
 
                         if (CanIncludeConverter(pd))
                         {
-                            property.Converter = property.MemberConverter = new ChoContractResolverJsonConverter(null, _configuration.Culture, property.PropertyType, _configuration.ObjectValidationMode, member)
+                            property.Converter = new ChoContractResolverJsonConverter(null, _configuration.Culture, property.PropertyType, _configuration.ObjectValidationMode, member)
                             {
                                 Configuration = _configuration as ChoFileRecordConfiguration,
                                 Reader = Reader,
@@ -490,7 +492,7 @@ namespace ChoETL
                     }
                     else
                     {
-                        return Configuration.RecordFieldConfigurations.Select(fc => fc.Name == fn).OfType<ChoFileRecordFieldConfiguration>().FirstOrDefault();
+                        return Configuration.RecordFieldConfigurations.Where(fc => fc.Name == fn).OfType<ChoFileRecordFieldConfiguration>().FirstOrDefault();
                     }
                 }
             }

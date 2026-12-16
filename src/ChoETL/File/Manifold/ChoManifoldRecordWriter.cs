@@ -289,7 +289,7 @@ namespace ChoETL
 
         private bool RaiseBeforeRecordFieldWrite(object target, long index, string propName, ref object value)
         {
-            if (Configuration.NotifyRecordWriteObject != null)
+            if (Configuration.NotifyRecordFieldWriteObject != null)
             {
                 object state = value;
                 bool retValue = ChoFuncEx.RunWithIgnoreError(() => Configuration.NotifyRecordFieldWriteObject.BeforeRecordFieldWrite(target, index, propName, ref state), true);
@@ -314,7 +314,7 @@ namespace ChoETL
 
         private bool RaiseAfterRecordFieldWrite(object target, long index, string propName, object value)
         {
-            if (Configuration.NotifyRecordWriteObject != null)
+            if (Configuration.NotifyRecordFieldWriteObject != null)
             {
                 return ChoFuncEx.RunWithIgnoreError(() => Configuration.NotifyRecordFieldWriteObject.AfterRecordFieldWrite(target, index, propName, value), true);
             }
@@ -343,7 +343,7 @@ namespace ChoETL
                 if (retValue)
                     value = state;
             }
-            else if (Configuration.NotifyRecordWriteObject != null)
+            else if (Configuration.NotifyRecordFieldWriteObject != null)
             {
                 retValue = ChoFuncEx.RunWithIgnoreError(() => Configuration.NotifyRecordFieldWriteObject.RecordFieldWriteError(target, index, propName, ref state, ex), false);
 

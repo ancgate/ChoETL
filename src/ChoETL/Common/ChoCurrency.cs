@@ -39,19 +39,18 @@ namespace ChoETL
 
         public bool Equals(ChoCurrency other)
         {
-            if (object.ReferenceEquals(other, null)) return false;
-            if (object.ReferenceEquals(other, this)) return true;
-            return this.Currency.Equals(other.Currency) && this.Amount.Equals(other.Amount);
+            //ChoCurrency is a struct: ReferenceEquals on it is always false (boxing), and Currency is null for default(ChoCurrency).
+            return String.Equals(this.Currency, other.Currency) && this.Amount.Equals(other.Amount);
         }
 
         public override bool Equals(object obj)
         {
-            return Equals((ChoCurrency)obj);
+            return obj is ChoCurrency other && Equals(other);
         }
 
         public override int GetHashCode()
         {
-            return this.Currency.GetHashCode() ^ this.Amount.GetHashCode();
+            return (this.Currency == null ? 0 : this.Currency.GetHashCode()) ^ this.Amount.GetHashCode();
         }
 
         public static bool TryParse(string text, out ChoCurrency currency)

@@ -158,7 +158,6 @@ namespace ChoETL
                     yield break;
                 }
 
-                var i = 0;
                 foreach (var x in items.ReadLines().Skip(hasHeader))
                 {
                     yield return x.ToString(); // reader(x, i++);
@@ -166,7 +165,6 @@ namespace ChoETL
 
                 while (items.FillBuffer() > 0)
                 {
-                    i = 0;
                     foreach (var x in items.ReadLines())
                     {
                         yield return x.ToString(); // reader(x, i++);

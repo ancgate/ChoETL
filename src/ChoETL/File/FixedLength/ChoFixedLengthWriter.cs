@@ -204,7 +204,6 @@ namespace ChoETL
 
             DataTable schemaTable = dt;
 
-            int ordinal = 0;
             int startIndex = 0;
             if (Configuration.FixedLengthRecordFieldConfigurations.IsNullOrEmpty())
             {

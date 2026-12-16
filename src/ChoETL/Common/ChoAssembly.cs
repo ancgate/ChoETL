@@ -218,23 +218,23 @@ namespace ChoETL
         /// </remarks>
         public static string GetAssemblyLocationInfo(Assembly assembly)
         {
+#if !NET5_0_OR_GREATER
+            // There is no Global Assembly Cache on .NET 5+, where this property is always false.
             if (assembly.GlobalAssemblyCache)
             {
                 return "Global Assembly Cache";
             }
-            else
+#endif
+            try
             {
-                try
-                {
-                    // This call requires FileIOPermission for access to the path
-                    // if we don't have permission then we just ignore it and
-                    // carry on.
-                    return assembly.Location;
-                }
-                catch (System.Security.SecurityException)
-                {
-                    return "Location Permission Denied";
-                }
+                // This call requires FileIOPermission for access to the path
+                // if we don't have permission then we just ignore it and
+                // carry on.
+                return assembly.Location;
+            }
+            catch (System.Security.SecurityException)
+            {
+                return "Location Permission Denied";
             }
         }
 

@@ -23,7 +23,6 @@ namespace ChoETL
         private IChoNotifyRecordFieldWrite _callbackRecordFieldWrite;
         private bool _configCheckDone = false;
         private long _index = 0;
-        private bool _hadHeaderWritten = false;
         internal ChoWriter Writer = null;
         internal Type ElementType = null;
         private Lazy<List<object>> _recBuffer = null;
@@ -835,7 +834,6 @@ namespace ChoETL
                     //sw.Write(header);
                     Write(sw, header);
 
-                    _hadHeaderWritten = true;
                 }
             }
         }

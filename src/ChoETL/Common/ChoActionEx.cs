@@ -26,7 +26,9 @@ namespace ChoETL
 
         public static void ExecuteInConstrainedRegion(this Action action)
         {
+#if !NET5_0_OR_GREATER
             RuntimeHelpers.PrepareConstrainedRegions();
+#endif
             try
             {
             }

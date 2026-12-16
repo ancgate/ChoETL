@@ -202,7 +202,9 @@ namespace ChoETL
             set { _log = value; }
         }
 
+#if _ALL_NET_
         private static ConsoleCtrlMessageHandler _consoleCtrlHandler;
+#endif
         private static ChoTextWriterTraceListener _frxTextWriterTraceListener;
         public static event EventHandler<ChoEventArgs<object>> ObjectInitialize;
 

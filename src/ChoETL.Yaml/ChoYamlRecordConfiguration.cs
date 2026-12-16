@@ -624,78 +624,71 @@ namespace ChoETL
                         pt = pd.PropertyType.GetUnderlyingType();
                         //if ((pt != typeof(object) && !pt.IsSimple() && !typeof(IEnumerable).IsAssignableFrom(pt) && FlatToNestedObjectSupport)
                         //    || (pt != typeof(object) && !pt.IsSimple() && !ChoTypeDescriptor.HasTypeConverters(pd.GetPropertyInfo())))
-                        if (false)
+                        var obj = new ChoYamlRecordFieldConfiguration(pd.Name, ChoTypeDescriptor.GetPropetyAttribute<ChoYamlRecordFieldAttribute>(pd),
+                            pd.Attributes.OfType<Attribute>().ToArray());
+                        obj.FieldType = pt;
+                        obj.PropertyDescriptorInternal = pd;
+                        obj.DeclaringMemberInternal = declaringMember == null ? pd.Name : "{0}.{1}".FormatString(declaringMember, pd.Name);
+                        StringLengthAttribute slAttr = pd.Attributes.OfType<StringLengthAttribute>().FirstOrDefault();
+                        if (slAttr != null && slAttr.MaximumLength > 0)
+                            obj.Size = slAttr.MaximumLength;
+                        //ChoUseYamlSerializationAttribute sAttr = pd.Attributes.OfType<ChoUseYamlSerializationAttribute>().FirstOrDefault();
+                        //if (sAttr != null)
+                        //    obj.UseYamlSerialization = sAttr.Flag;
+                        ChoYamlPathAttribute jpAttr = pd.Attributes.OfType<ChoYamlPathAttribute>().FirstOrDefault();
+                        if (jpAttr != null)
+                            obj.YamlPath = jpAttr.YamlPath;
+
+                        ChoYamPropertyAttribute jAttr = pd.Attributes.OfType<ChoYamPropertyAttribute>().FirstOrDefault();
+                        if (jAttr != null && !jAttr.PropertyName.IsNullOrWhiteSpace())
                         {
-                            DiscoverRecordFields(pt, declaringMember == null ? pd.Name : "{0}.{1}".FormatString(declaringMember, pd.Name), optIn, recordFieldConfigurations, false);
+                            obj.FieldName = jAttr.PropertyName;
                         }
                         else
                         {
-                            var obj = new ChoYamlRecordFieldConfiguration(pd.Name, ChoTypeDescriptor.GetPropetyAttribute<ChoYamlRecordFieldAttribute>(pd),
-                                pd.Attributes.OfType<Attribute>().ToArray());
-                            obj.FieldType = pt;
-                            obj.PropertyDescriptorInternal = pd;
-                            obj.DeclaringMemberInternal = declaringMember == null ? pd.Name : "{0}.{1}".FormatString(declaringMember, pd.Name);
-                            StringLengthAttribute slAttr = pd.Attributes.OfType<StringLengthAttribute>().FirstOrDefault();
-                            if (slAttr != null && slAttr.MaximumLength > 0)
-                                obj.Size = slAttr.MaximumLength;
-                            //ChoUseYamlSerializationAttribute sAttr = pd.Attributes.OfType<ChoUseYamlSerializationAttribute>().FirstOrDefault();
-                            //if (sAttr != null)
-                            //    obj.UseYamlSerialization = sAttr.Flag;
-                            ChoYamlPathAttribute jpAttr = pd.Attributes.OfType<ChoYamlPathAttribute>().FirstOrDefault();
-                            if (jpAttr != null)
-                                obj.YamlPath = jpAttr.YamlPath;
-
-                            ChoYamPropertyAttribute jAttr = pd.Attributes.OfType<ChoYamPropertyAttribute>().FirstOrDefault();
-                            if (jAttr != null && !jAttr.PropertyName.IsNullOrWhiteSpace())
+                            DisplayNameAttribute dnAttr = pd.Attributes.OfType<DisplayNameAttribute>().FirstOrDefault();
+                            if (dnAttr != null && !dnAttr.DisplayName.IsNullOrWhiteSpace())
                             {
-                                obj.FieldName = jAttr.PropertyName;
+                                obj.FieldName = dnAttr.DisplayName.Trim();
                             }
                             else
                             {
-                                DisplayNameAttribute dnAttr = pd.Attributes.OfType<DisplayNameAttribute>().FirstOrDefault();
-                                if (dnAttr != null && !dnAttr.DisplayName.IsNullOrWhiteSpace())
+                                DisplayAttribute dpAttr = pd.Attributes.OfType<DisplayAttribute>().FirstOrDefault();
+                                if (dpAttr != null)
                                 {
-                                    obj.FieldName = dnAttr.DisplayName.Trim();
+                                    if (!dpAttr.ShortName.IsNullOrWhiteSpace())
+                                        obj.FieldName = dpAttr.ShortName;
+                                    else if (!dpAttr.Name.IsNullOrWhiteSpace())
+                                        obj.FieldName = dpAttr.Name;
+
+                                    obj.Order = dpAttr.Order;
                                 }
                                 else
                                 {
-                                    DisplayAttribute dpAttr = pd.Attributes.OfType<DisplayAttribute>().FirstOrDefault();
-                                    if (dpAttr != null)
+                                    ColumnAttribute clAttr = pd.Attributes.OfType<ColumnAttribute>().FirstOrDefault();
+                                    if (clAttr != null)
                                     {
-                                        if (!dpAttr.ShortName.IsNullOrWhiteSpace())
-                                            obj.FieldName = dpAttr.ShortName;
-                                        else if (!dpAttr.Name.IsNullOrWhiteSpace())
-                                            obj.FieldName = dpAttr.Name;
-
-                                        obj.Order = dpAttr.Order;
-                                    }
-                                    else
-                                    {
-                                        ColumnAttribute clAttr = pd.Attributes.OfType<ColumnAttribute>().FirstOrDefault();
-                                        if (clAttr != null)
-                                        {
-                                            obj.Order = clAttr.Order;
-                                            if (!clAttr.Name.IsNullOrWhiteSpace())
-                                                obj.FieldName = clAttr.Name;
-                                        }
+                                        obj.Order = clAttr.Order;
+                                        if (!clAttr.Name.IsNullOrWhiteSpace())
+                                            obj.FieldName = clAttr.Name;
                                     }
                                 }
                             }
-                            DisplayFormatAttribute dfAttr = pd.Attributes.OfType<DisplayFormatAttribute>().FirstOrDefault();
-                            if (dfAttr != null && !dfAttr.DataFormatString.IsNullOrWhiteSpace())
-                            {
-                                obj.FormatText = dfAttr.DataFormatString;
-                            }
-                            if (dfAttr != null && !dfAttr.NullDisplayText.IsNullOrWhiteSpace())
-                            {
-                                obj.NullValue = dfAttr.NullDisplayText;
-                            }
+                        }
+                        DisplayFormatAttribute dfAttr = pd.Attributes.OfType<DisplayFormatAttribute>().FirstOrDefault();
+                        if (dfAttr != null && !dfAttr.DataFormatString.IsNullOrWhiteSpace())
+                        {
+                            obj.FormatText = dfAttr.DataFormatString;
+                        }
+                        if (dfAttr != null && !dfAttr.NullDisplayText.IsNullOrWhiteSpace())
+                        {
+                            obj.NullValue = dfAttr.NullDisplayText;
+                        }
 
-                            if (recordFieldConfigurations != null)
-                            {
-                                if (!recordFieldConfigurations.Any(c => c.Name == pd.Name))
-                                    recordFieldConfigurations.Add(obj);
-                            }
+                        if (recordFieldConfigurations != null)
+                        {
+                            if (!recordFieldConfigurations.Any(c => c.Name == pd.Name))
+                                recordFieldConfigurations.Add(obj);
                         }
                     }
                 }
@@ -1066,7 +1059,7 @@ namespace ChoETL
             return GetConvertersForTypePrivate(fieldType, value);
         }
 
-        object[] IChoDynamicObjectRecordConfiguration.GetConverterParamsForType(Type fieldType, object value = null)
+        object[] IChoDynamicObjectRecordConfiguration.GetConverterParamsForType(Type fieldType, object value)
         {
             return GetConverterParamsForTypePrivate(fieldType, value);
         }

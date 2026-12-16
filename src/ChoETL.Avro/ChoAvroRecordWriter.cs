@@ -18,7 +18,6 @@ namespace ChoETL
         private IChoNotifyFileWrite _callbackFileWrite;
         private IChoNotifyRecordWrite _callbackRecordWrite;
         private IChoNotifyRecordFieldWrite _callbackRecordFieldWrite;
-        private bool _configCheckDone = false;
         private long _index = 0;
         internal ChoWriter Writer = null;
         internal Type ElementType = null;

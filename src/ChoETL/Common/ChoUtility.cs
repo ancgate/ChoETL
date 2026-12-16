@@ -26,6 +26,20 @@ namespace ChoETL
 {
     public static class ChoUtility
     {
+        //Stream.Read may return fewer bytes than requested; keep reading until 'count' bytes or end of stream.
+        internal static int ReadFully(Stream stream, byte[] buffer, int offset, int count)
+        {
+            int total = 0;
+            while (total < count)
+            {
+                int read = stream.Read(buffer, offset + total, count - total);
+                if (read <= 0)
+                    break;
+                total += read;
+            }
+            return total;
+        }
+
         private const char StartSeparator = '%';
         private const char EndSeparator = '%';
         private const char FormatSeparator = '^';

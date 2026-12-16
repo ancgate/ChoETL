@@ -965,17 +965,6 @@ namespace ChoETL
             where T : class, new()
         {
             return (T)ToObject(source, typeof(T));
-            var someObject = new T();
-            var someObjectType = someObject.GetType();
-
-            foreach (var item in source)
-            {
-                someObjectType
-                         .GetProperty(item.Key)
-                         .SetValue(someObject, item.Value, null);
-            }
-
-            return someObject;
         }
 
         public static IDictionary<string, object> AsDictionary(this object source, BindingFlags bindingAttr = BindingFlags.DeclaredOnly | BindingFlags.Public | BindingFlags.Instance)

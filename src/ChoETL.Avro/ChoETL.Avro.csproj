@@ -17,6 +17,9 @@
     <Version>1.0.0.19</Version>
     <SignAssembly>true</SignAssembly>
     <AssemblyOriginatorKeyFile>ChoETL.Avro.snk</AssemblyOriginatorKeyFile>
+    <!-- CS8002: Microsoft.Avro.Core is not strong-named. Dropping our own strong name would change
+         this assembly's identity for existing consumers, so the warning is accepted here. -->
+    <NoWarn>$(NoWarn);CS8002</NoWarn>
     <PackageIcon>cinchoo.png</PackageIcon>
   </PropertyGroup>
 

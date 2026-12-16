@@ -223,7 +223,6 @@ namespace ChoETL
             bool? doWhile = true;
             bool abortRequested = false;
             List<object> buffer = new List<object>();
-            IDictionary<string, Type> recFieldTypes = null;
 
             foreach (var obj in objs)
             {

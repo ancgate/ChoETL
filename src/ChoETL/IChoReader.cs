@@ -369,7 +369,7 @@ namespace ChoETL
 
         public ChoRecordConfigurationConstructArgs(Type recordType, ChoRecordConfiguration config)
         {
-            recordType = recordType;
+            RecordType = recordType;
             Configuration = config;
         }
     }

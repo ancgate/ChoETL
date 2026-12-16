@@ -1153,7 +1153,6 @@ namespace ChoETL
                     }
                 }
 
-                bool isSimple = true;
 
                 Type ft = fieldValue == null ? typeof(object) : fieldValue.GetType();
 

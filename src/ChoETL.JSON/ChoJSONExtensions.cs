@@ -974,10 +974,6 @@ namespace ChoETL
         public static string JTokenToString(this JToken jt, JsonSerializer serializer, JsonSerializerSettings serializerSettings, Formatting formatting)
         {
             return JsonConvert.SerializeObject(jt, formatting, serializerSettings);
-            if (jt != null && jt.Type == JTokenType.String)
-                return $"\"{jt.ToNString()}\"";
-            else
-                return jt == null ? jt.ToNString() : jt.ToString(Formatting.Indented, serializer.Converters.ToArray());
         }
 
         public static JToken SerializeToJToken(this JsonSerializer serializer, object value, Formatting? formatting = null, JsonSerializerSettings settings = null,
@@ -1041,7 +1037,9 @@ namespace ChoETL
             if (settings != null /*&& enableXmlAttributePrefix*/)
             {
                 if (settings.Context.Context == null)
+#pragma warning disable SYSLIB0050 // StreamingContextStates is obsolete with formatter serialization; Newtonsoft still passes this context to serialization callbacks
                     settings.Context = new System.Runtime.Serialization.StreamingContext(System.Runtime.Serialization.StreamingContextStates.All, new ChoDynamicObject());
+#pragma warning restore SYSLIB0050
 
                 dynamic ctx = settings.Context.Context;
                 ctx.EnableXmlAttributePrefix = enableXmlAttributePrefix;

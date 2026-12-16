@@ -148,7 +148,6 @@ namespace ChoETL
             System.Threading.Thread.CurrentThread.CurrentCulture = Configuration.Culture;
 
             string recText = String.Empty;
-            bool recordIgnored = false;
             long recCount = 0;
             string[] combinedFieldNames = null;
             try
@@ -317,7 +316,6 @@ namespace ChoETL
                             ChoETLFramework.HandleException(ref ex);
                             if (Configuration.ErrorMode == ChoErrorMode.IgnoreAndContinue)
                             {
-                                recordIgnored = true;
                                 ChoETLFramework.WriteLog(TraceSwitch.TraceError, "Error [{0}] found. Ignoring record...".FormatString(ex.Message));
                             }
                             else if (Configuration.ErrorMode == ChoErrorMode.ReportAndContinue)
@@ -326,7 +324,6 @@ namespace ChoETL
                                     throw;
                                 else
                                 {
-                                    recordIgnored = true;
                                     //ChoETLFramework.WriteLog(TraceSwitch.TraceError, "Error [{0}] found. Ignoring record...".FormatString(ex.Message));
                                 }
                             }
@@ -426,7 +423,6 @@ namespace ChoETL
 
             //bool firstColumn = true;
             PropertyInfo pi = null;
-            bool isFirst = true;
             object rootRec = rec;
 
             Dictionary<string, object> output = new Dictionary<string, object>();

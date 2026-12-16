@@ -394,7 +394,7 @@ namespace ChoETL
             }
         }
 
-        private IEnumerable<T> PerformPostParsingOperation<T>(IEnumerable<T> input)
+        private IEnumerable<TItem> PerformPostParsingOperation<TItem>(IEnumerable<TItem> input)
         {
             if (input == null)
                 yield break;
@@ -403,6 +403,9 @@ namespace ChoETL
             {
                 foreach (var obj in input)
                     yield return obj;
+                //Without this, an input that can be enumerated twice (e.g. LoadXElements over an in-memory list)
+                //was yielded a second time by the FlattenBy pass below, duplicating every record.
+                yield break;
             }
 
             foreach (var obj in input.FlattenBy(Configuration.FlattenObjectByFieldNames, false, Configuration.IgnoreDictionaryFieldPrefix,

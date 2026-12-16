@@ -29,18 +29,34 @@ namespace ChoETL
         internal IChoNotifyFileRead NotifyFileReadObject;
         internal IChoNotifyRecordRead NotifyRecordReadObject;
         internal IChoNotifyRecordFieldRead NotifyRecordFieldReadObject;
+        private Type _notifyRecordReadType;
+        //The manifold reader never calls Validate(), so the callback objects are created when the type is assigned.
         public Type NotifyRecordReadType
         {
-            get;
-            set;
+            get { return _notifyRecordReadType; }
+            set
+            {
+                _notifyRecordReadType = value;
+                NotifyFileReadObject = value == null ? null : ChoMetadataObjectCache.CreateMetadataObject<IChoNotifyFileRead>(value);
+                NotifyRecordReadObject = value == null ? null : ChoMetadataObjectCache.CreateMetadataObject<IChoNotifyRecordRead>(value);
+                NotifyRecordFieldReadObject = value == null ? null : ChoMetadataObjectCache.CreateMetadataObject<IChoNotifyRecordFieldRead>(value);
+            }
         }
         internal IChoNotifyFileWrite NotifyFileWriteObject;
         internal IChoNotifyRecordWrite NotifyRecordWriteObject;
         internal IChoNotifyRecordFieldWrite NotifyRecordFieldWriteObject;
+        private Type _notifyRecordWriteType;
+        //The manifold writer never calls Validate(), so the callback objects are created when the type is assigned.
         public Type NotifyRecordWriteType
         {
-            get;
-            set;
+            get { return _notifyRecordWriteType; }
+            set
+            {
+                _notifyRecordWriteType = value;
+                NotifyFileWriteObject = value == null ? null : ChoMetadataObjectCache.CreateMetadataObject<IChoNotifyFileWrite>(value);
+                NotifyRecordWriteObject = value == null ? null : ChoMetadataObjectCache.CreateMetadataObject<IChoNotifyRecordWrite>(value);
+                NotifyRecordFieldWriteObject = value == null ? null : ChoMetadataObjectCache.CreateMetadataObject<IChoNotifyRecordFieldWrite>(value);
+            }
         }
         [DataMember]
         public ChoManifoldRecordTypeConfiguration RecordTypeConfiguration
@@ -137,15 +153,6 @@ namespace ChoETL
         protected override void Validate(object state)
         {
             base.Validate(state);
-
-            if (NotifyRecordReadType != null)
-            {
-                NotifyFileReadObject = ChoMetadataObjectCache.CreateMetadataObject<IChoNotifyFileRead>(NotifyRecordReadType);
-                NotifyRecordReadObject = ChoMetadataObjectCache.CreateMetadataObject<IChoNotifyRecordRead>(NotifyRecordReadType);
-                NotifyRecordFieldReadObject = ChoMetadataObjectCache.CreateMetadataObject<IChoNotifyRecordFieldRead>(NotifyRecordReadType);
-            }
-            if (NotifyRecordWriteType != null)
-                NotifyRecordWriteObject = ChoMetadataObjectCache.CreateMetadataObject<IChoNotifyRecordWrite>(NotifyRecordWriteType);
 
             //if (SubRecordConfigurations.Count == 0)
             //    throw new ChoRecordConfigurationException("Atleast one record type must be registered.");

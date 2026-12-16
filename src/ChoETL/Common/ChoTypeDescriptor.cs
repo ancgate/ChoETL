@@ -791,7 +791,6 @@
             if (memberInfo == null)
                 return null;
 
-            object[] tcs = null;
             Type typeConverterAttribute = typeof(ChoCustomSerializerAttribute);
 
             int index = 0;
@@ -841,7 +840,6 @@
             if (memberInfo == null)
                 return null;
 
-            object[] tcs = null;
             Type typeConverterAttribute = typeof(ChoCustomSerializerAttribute);
 
             int index = 0;

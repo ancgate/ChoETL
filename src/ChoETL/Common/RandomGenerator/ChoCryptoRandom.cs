@@ -12,7 +12,7 @@ namespace ChoETL
     /// </summary>
     public class ChoCryptoRandom : Random
     {
-        private RNGCryptoServiceProvider _rng = new RNGCryptoServiceProvider();
+        private readonly RandomNumberGenerator _rng = RandomNumberGenerator.Create();
         private byte[] _uint32Buffer = new byte[4];
 
         /// <summary>

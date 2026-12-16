@@ -32,7 +32,14 @@ namespace ChoETL
         public event EventHandler<ChoEventArgs<IDictionary<string, Type>>> MembersDiscovered;
         public event EventHandler<ChoRecordFieldTypeAssessmentEventArgs> RecordFieldTypeAssessment;
         public event EventHandler<ChoMapColumnEventArgs> MapColumn;
-        public event EventHandler<ChoEmptyLineEventArgs> EmptyLineFound;
+        //Subscriptions go to the base ChoReader event: that is the one HasReportEmptyLineSubscribed checks and
+        //the record reader uses. Declaring a separate event here (hiding the base one) meant handlers added
+        //through ChoFixedLengthReader<T> were never called.
+        public new event EventHandler<ChoEmptyLineEventArgs> EmptyLineFound
+        {
+            add { base.EmptyLineFound += value; }
+            remove { base.EmptyLineFound -= value; }
+        }
         public event EventHandler<ChoSanitizeLineEventArgs> SanitizeLine;
 
         public override dynamic Context
@@ -359,8 +366,7 @@ namespace ChoETL
 
         public override bool RaiseReportEmptyLine(long lineNo)
         {
-            EventHandler<ChoEmptyLineEventArgs> emptyLineFound = EmptyLineFound;
-            if (emptyLineFound == null)
+            if (!HasReportEmptyLineSubscribed)
             {
                 if (Configuration.IgnoreEmptyLine)
                     return true;
@@ -369,10 +375,7 @@ namespace ChoETL
 
                 //throw new ChoParserException("Empty line found at [{0}] location.".FormatString(lineNo));
             }
-
-            var ea = new ChoEmptyLineEventArgs(lineNo);
-            emptyLineFound(this, ea);
-            return ea.Continue;
+            return base.RaiseReportEmptyLine(lineNo);
         }
 
         public string RaiseSanitizeLine(long lineNo, string line)

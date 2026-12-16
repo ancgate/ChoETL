@@ -71,12 +71,14 @@ namespace ChoETL
                 _moduleBuilder = _assemblyBuilder.DefineDynamicModule(_assemblyName + ".dll");
 
             //typeof(T) is for the base class, can be omitted if not needed
+#pragma warning disable SYSLIB0050 // keep generated types [Serializable] (DataContractSerializer and others look at the flag)
             _typeBuilder = _moduleBuilder.DefineType(_assemblyName + "." + name, TypeAttributes.Public
                                                             | TypeAttributes.Class
                                                             | TypeAttributes.AutoClass
                                                             | TypeAttributes.AnsiClass
                                                             | TypeAttributes.Serializable
                                                             | TypeAttributes.BeforeFieldInit, typeof(T));
+#pragma warning restore SYSLIB0050
 
             //various class based attributes for WCF and EF
             AddDataContractAttribute();

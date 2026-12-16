@@ -2490,7 +2490,7 @@
                     types.Add(type);
                 }
             }
-            catch (ReflectionTypeLoadException ex)
+            catch (ReflectionTypeLoadException)
             {
                 // do nothing 
             }

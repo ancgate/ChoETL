@@ -94,60 +94,52 @@ namespace ChoETL
         {
             try
             {
-                if (false) //CountOnly)
+                if (CustomJArrayLoader != null)
+                    return CustomJArrayLoader(reader, JsonLoadSettings);
+                else if (UseImplicitJArrayLoader)
                 {
-                    reader.Skip();
-                    return ChoJSONObjects.EmptyJArray;
+                    JArray ja = new JArray();
+                    long count = 0;
+                    while (reader.Read())
+                    {
+                        if (reader.TokenType == JsonToken.StartObject)
+                        {
+                            count++;
+                            if (MaxJArrayItemsLoad > 0 && count > MaxJArrayItemsLoad)
+                                reader.Skip();
+                            else
+                            {
+                                var jo = InvokeJObjectLoader(reader);
+                                ja.Add(jo);
+                            }
+                        }
+                        else if (reader.TokenType == JsonToken.EndObject)
+                        {
+                            break;
+                        }
+                        //else if (reader.TokenType == JsonToken.StartArray)
+                        //{
+                        //    int count = 0;
+                        //    while (reader.Read())
+                        //    {
+                        //        if (reader.TokenType == JsonToken.StartObject)
+                        //        {
+                        //            var jo = InvokeJObjectLoader(reader);
+                        //            ja.Add(jo);
+
+                        //            count++;
+                        //            if (count % 10 == 0)
+                        //                break;
+                        //        }
+                        //    }
+                        //}
+                    }
+                    return ja;
                 }
                 else
                 {
-                    if (CustomJArrayLoader != null)
-                        return CustomJArrayLoader(reader, JsonLoadSettings);
-                    else if (UseImplicitJArrayLoader)
-                    {
-                        JArray ja = new JArray();
-                        long count = 0;
-                        while (reader.Read())
-                        {
-                            if (reader.TokenType == JsonToken.StartObject)
-                            {
-                                count++;
-                                if (MaxJArrayItemsLoad > 0 && count > MaxJArrayItemsLoad)
-                                    reader.Skip();
-                                else
-                                {
-                                    var jo = InvokeJObjectLoader(reader);
-                                    ja.Add(jo);
-                                }
-                            }
-                            else if (reader.TokenType == JsonToken.EndObject)
-                            {
-                                break;
-                            }
-                            //else if (reader.TokenType == JsonToken.StartArray)
-                            //{
-                            //    int count = 0;
-                            //    while (reader.Read())
-                            //    {
-                            //        if (reader.TokenType == JsonToken.StartObject)
-                            //        {
-                            //            var jo = InvokeJObjectLoader(reader);
-                            //            ja.Add(jo);
-
-                            //            count++;
-                            //            if (count % 10 == 0)
-                            //                break;
-                            //        }
-                            //    }
-                            //}
-                        }
-                        return ja;
-                    }
-                    else
-                    {
-                        var retValue = JArray.Load(reader, JsonLoadSettings);
-                        return retValue;
-                    }
+                    var retValue = JArray.Load(reader, JsonLoadSettings);
+                    return retValue;
                 }
             }
             finally

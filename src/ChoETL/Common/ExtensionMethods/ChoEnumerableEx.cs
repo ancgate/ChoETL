@@ -339,29 +339,14 @@ namespace ChoETL
             {
                 var match = dt.Columns.OfType<DataColumn>().Select(dc => dc.ColumnName).Intersect(
                     dtSchema.Rows.OfType<DataRow>().Select(dr1 => (string)dr1["ColumnName"]));
-                if (false)
+                while (dr.Read())
                 {
-                    while (dr.Read())
+                    DataRow dataRow = dt.NewRow();
+                    for (int i = 0; i < dt.Columns.Count; i++)
                     {
-                        DataRow dataRow = dt.NewRow();
-                        foreach (string cn in match)
-                        {
-                            dataRow[((DataColumn)dt.Columns[cn])] = dr[cn];
-                        }
-                        dt.Rows.Add(dataRow);
+                        dataRow[((DataColumn)dt.Columns[i])] = dr[i];
                     }
-                }
-                else
-                {
-                    while (dr.Read())
-                    {
-                        DataRow dataRow = dt.NewRow();
-                        for (int i = 0; i < dt.Columns.Count; i++)
-                        {
-                            dataRow[((DataColumn)dt.Columns[i])] = dr[i];
-                        }
-                        dt.Rows.Add(dataRow);
-                    }
+                    dt.Rows.Add(dataRow);
                 }
             }
 
