@@ -86,6 +86,52 @@ namespace ChoETL.Tests
             Assert.That(ManifoldNotifier.EndWriteCount, Is.EqualTo(1));
         }
 
+        // The manifold writer delegates to the fixed-length writer, which never saw the field-level NotifyRecordWriteType notifier.
+        [Test]
+        public void ManifoldWriterForwardsFieldWriteCallbacks()
+        {
+            var config = new ChoManifoldRecordConfiguration { NotifyRecordWriteType = typeof(ManifoldFieldNotifier) };
+
+            var sb = new StringBuilder();
+            using (var w = new ChoManifoldWriter(sb, config))
+                w.Write(new ManifoldRecord { Name = "Tom" });
+
+            Assert.That(sb.ToString(), Does.Contain("TOM"));
+        }
+
+        // The manifold reader delegates to the fixed-length reader, which never saw the field-level NotifyRecordReadType notifier.
+        [Test]
+        public void ManifoldReaderForwardsFieldReadCallbacks()
+        {
+            var config = new ChoManifoldRecordConfiguration { NotifyRecordReadType = typeof(ManifoldFieldNotifier) };
+
+            using (var r = ChoManifoldReader.LoadText("Tom  ", config).WithCustomRecordSelector(line => typeof(ManifoldRecord)))
+            {
+                var recs = r.Cast<ManifoldRecord>().ToArray();
+
+                Assert.That(recs.Length, Is.EqualTo(1));
+                Assert.That(recs[0].Name, Is.EqualTo("TOM"));
+            }
+        }
+
+        public class ManifoldFieldNotifier : IChoNotifyRecordFieldRead, IChoNotifyRecordFieldWrite
+        {
+            private static bool Upper(string propName, ref object value)
+            {
+                if (propName == nameof(ManifoldRecord.Name) && value is string s)
+                    value = s.Trim().ToUpperInvariant();
+                return true;
+            }
+
+            public bool BeforeRecordFieldLoad(object target, long index, string propName, ref object value) => Upper(propName, ref value);
+            public bool AfterRecordFieldLoad(object target, long index, string propName, object value) => true;
+            public bool RecordFieldLoadError(object target, long index, string propName, ref object value, Exception ex) => false;
+
+            public bool BeforeRecordFieldWrite(object target, long index, string propName, ref object value) => Upper(propName, ref value);
+            public bool AfterRecordFieldWrite(object target, long index, string propName, object value) => true;
+            public bool RecordFieldWriteError(object target, long index, string propName, ref object value, Exception ex) => false;
+        }
+
         [ChoFixedLengthRecordObject]
         public class ManifoldRecord
         {

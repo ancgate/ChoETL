@@ -111,6 +111,8 @@ namespace ChoETL
                                 if (config == null)
                                     throw new ChoParserException("No writer found to write record.");
 
+                                config.ParentNotifyRecordFieldWriteObject = Configuration.NotifyRecordFieldWriteObject;
+
                                 if (config.GetType() == typeof(ChoCSVRecordConfiguration))
                                 {
                                     recText = ChoCSVWriter.ToText(record, config as ChoCSVRecordConfiguration, Configuration.Encoding, Configuration.BufferSize, _offSwitch);
