@@ -1049,70 +1049,22 @@ namespace ChoETL
         private string SerializeObject(object target, bool? useJSONSerialization = null, ChoJSONRecordFieldConfiguration config = null)
         {
             bool lUseJSONSerialization = useJSONSerialization == null ? Configuration.UseJSONSerialization : useJSONSerialization.Value;
-            if (true) //lUseJSONSerialization)
+            IContractResolver contractResolver = config != null ? config.ContractResolver : null;
+            var savedContractResolver = Configuration.JsonSerializer.ContractResolver;
+
+            try
             {
-                IContractResolver contractResolver = config != null ? config.ContractResolver : null;
-                var savedContractResolver = Configuration.JsonSerializer.ContractResolver;
+                if (contractResolver != null)
+                    Configuration.JsonSerializer.ContractResolver = contractResolver;
 
-                try
-                {
-                    if (contractResolver != null)
-                        Configuration.JsonSerializer.ContractResolver = contractResolver;
-
-                    return Configuration.JsonSerializer.SerializeToJToken(target, Configuration.Formatting, Configuration.JsonSerializerSettings,
-                        enableXmlAttributePrefix: Configuration.EnableXmlAttributePrefix, keepNSPrefix: Configuration.KeepNSPrefix)
-                        .JTokenToString(Configuration.JsonSerializer, Configuration.JsonSerializerSettings, Configuration.Formatting);
-                }
-                finally
-                {
-                    if (contractResolver != null)
-                        Configuration.JsonSerializer.ContractResolver = savedContractResolver;
-                }
+                return Configuration.JsonSerializer.SerializeToJToken(target, Configuration.Formatting, Configuration.JsonSerializerSettings,
+                    enableXmlAttributePrefix: Configuration.EnableXmlAttributePrefix, keepNSPrefix: Configuration.KeepNSPrefix)
+                    .JTokenToString(Configuration.JsonSerializer, Configuration.JsonSerializerSettings, Configuration.Formatting);
             }
-            //return JsonConvert.SerializeObject(target, Configuration.Formatting, Configuration.JsonSerializerSettings);
-            else
+            finally
             {
-                //return JsonConvert.SerializeObject(target, Configuration.Formatting);
-
-                Type objType = target.GetType();
-                if (objType.IsSimple())
-                    return JsonConvert.SerializeObject(target, Configuration.Formatting, Configuration.JsonSerializerSettings);
-                else
-                {
-                    if (target is IEnumerable && !(target is IDictionary) && !target.GetType().IsDynamicType())
-                    {
-                        StringBuilder msg = new StringBuilder();
-                        bool first = true;
-                        foreach (var item in (IEnumerable)target)
-                        {
-                            if (first)
-                                first = false;
-                            else
-                                msg.Append($",{EOLDelimiter}");
-
-                            if (item == null)
-                            {
-                                if (Configuration.JsonSerializerSettings != null && Configuration.JsonSerializerSettings.NullValueHandling == NullValueHandling.Ignore)
-                                {
-
-                                }
-                                else
-                                    msg.Append(JsonConvert.SerializeObject(null, Configuration.Formatting, Configuration.JsonSerializerSettings));
-                            }
-                            else if (item.GetType().IsSimple())
-                                msg.Append(JsonConvert.SerializeObject(item, Configuration.Formatting, Configuration.JsonSerializerSettings));
-                            else
-                            {
-                                //var obj = MapToDictionary(item);
-                                msg.Append(JsonConvert.SerializeObject(item, Configuration.Formatting, Configuration.JsonSerializerSettings));
-                            }
-                        }
-
-                        return "[{0}{1}{0}]".FormatString(EOLDelimiter, Indent(msg.ToString()));
-                    }
-                    else
-                        return JsonConvert.SerializeObject(target /*MapToDictionary(target)*/, Configuration.Formatting, Configuration.JsonSerializerSettings);
-                }
+                if (contractResolver != null)
+                    Configuration.JsonSerializer.ContractResolver = savedContractResolver;
             }
         }
 

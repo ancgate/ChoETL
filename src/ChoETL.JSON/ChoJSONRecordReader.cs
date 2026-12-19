@@ -2081,51 +2081,15 @@ namespace ChoETL
                         _se.Value.ContractResolver = contractResolver;
 
                     bool lUseJSONSerialization = useJSONSerialization == null ? Configuration.UseJSONSerialization : useJSONSerialization.Value;
-                    if (true) //lUseJSONSerialization)
+                    if (config != null)
                     {
-                        if (config != null)
-                        {
-                            //if (config.HasConverters())
-                            //    type = config.SourceType != null ? config.SourceType : typeof(object);
-                            //else
-                                type = config.SourceType != null ? config.SourceType : type;
-                        }
+                        //if (config.HasConverters())
+                        //    type = config.SourceType != null ? config.SourceType : typeof(object);
+                        //else
+                            type = config.SourceType != null ? config.SourceType : type;
+                    }
 
-                        return JTokenToObject(jToken, type, _se, config);
-                    }
-                    else
-                    {
-                        if (type.GetUnderlyingType().IsSimple())
-                        {
-                            if (_se == null || _se.Value == null)
-                                return jToken.ToObject(type);
-                            else
-                                return jToken.ToObject(type, _se.Value);
-                        }
-                        else if (typeof(IDictionary).IsAssignableFrom(type.GetUnderlyingType())
-                            || typeof(IList).IsAssignableFrom(type.GetUnderlyingType())
-                            )
-                        {
-                            if (_se == null || _se.Value == null)
-                                return jToken.ToObject(type);
-                            else
-                                return jToken.ToObject(type, _se.Value);
-                        }
-                        else
-                        {
-                            try
-                            {
-                                return DeserializeToObject(type, jToken, config);
-                            }
-                            catch
-                            {
-                                if (_se == null || _se.Value == null)
-                                    return jToken.ToObject(type);
-                                else
-                                    return jToken.ToObject(type, _se.Value);
-                            }
-                        }
-                    }
+                    return JTokenToObject(jToken, type, _se, config);
                 }
                 finally
                 {

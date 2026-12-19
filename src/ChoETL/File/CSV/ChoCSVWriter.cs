@@ -216,7 +216,6 @@ namespace ChoETL
 
             DataTable schemaTable = dt;
 
-            int ordinal = 0;
             if (Configuration.CSVRecordFieldConfigurations.IsNullOrEmpty())
             {
                 string colName = null;

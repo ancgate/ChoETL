@@ -624,13 +624,7 @@ namespace ChoETL
 
                         if (pi != null)
                         {
-                            if (false) //Configuration.LiteParsing)
-                            {
-                                ChoType.SetPropertyValue(rec, fieldConfig.PIInternal,
-                                    fieldConfig.FieldType == null || fieldConfig.FieldType == typeof(string) ? fieldValue : Convert.ChangeType(fieldValue, fieldConfig.FieldType, Configuration.Culture));
-                            }
-                            else
-                                rec.ConvertNSetMemberValue(kvp.Key, kvp.Value, ref fieldValue, Configuration.Culture, config: Configuration);
+                            rec.ConvertNSetMemberValue(kvp.Key, kvp.Value, ref fieldValue, Configuration.Culture, config: Configuration);
                         }
                         else if (RecordType.IsSimple())
                             rec = ChoConvert.ConvertTo(fieldValue, RecordType, Configuration.Culture, config: Configuration);

@@ -1060,14 +1060,14 @@ namespace ChoETL
                         }
                         ChoValidator.ValidateFor(this, prop);
                     }
-                    catch (Exception ex)
+                    catch (Exception)
                     {
                         //ChoLog.Error("{0}: Error loading '{1}' property. {2}".FormatString(NName, prop.Name, ex.Message));
                         SetDefaultValue(prop, false);
                     }
                 }
             }
-            catch (Exception outerEx)
+            catch (Exception)
             {
                 //ChoLog.Error("{0}: Error loading options. {1}".FormatString(NName, outerEx.Message));
             }
@@ -1097,7 +1097,7 @@ namespace ChoETL
                 ChoType.SetMemberValue(this, mi, defaultValue);
                 //ChoLog.Error("{0}: Assigned default value '{1}' to '{2}' property.".FormatString(NName, defaultValue.ToNString(), mi.Name));
             }
-            catch (Exception ex)
+            catch (Exception)
             {
                 //ChoLog.Error("{0}: Error assigning default value '{1}' to '{2}' property. {3}".FormatString(NName, defaultValue.ToNString(), mi.Name, ex.Message));
             }
@@ -1211,7 +1211,7 @@ namespace ChoETL
                     if (!dict.ContainsKey(propName))
                         dict.Add(propName, memberValue);
                 }
-                catch (Exception ex)
+                catch (Exception)
                 {
                     //ChoLog.Error("{0}: Error getting default value for '{1}' property. {2}".FormatString(NName, prop.Name, ex.Message));
                     SetDefaultValue(prop, false);
@@ -2289,7 +2289,9 @@ namespace ChoETL
             return ChoObjectEx.ConvertToObject(this, type);
         }
 
+#if !NET5_0_OR_GREATER
         [SecurityPermissionAttribute(SecurityAction.Demand, SerializationFormatter = true)]
+#endif
         public void GetObjectData(SerializationInfo info, StreamingContext context)
         {
             foreach (KeyValuePair<string, object> kvp in _kvpDict)

@@ -551,7 +551,9 @@ namespace ChoETL
                 {
                     if (ex is ThreadAbortException)
                     {
+#if !NET5_0_OR_GREATER
                         Thread.ResetAbort();
+#endif
                     }
                     else
                     {

@@ -70,14 +70,6 @@ namespace ChoETL
             if (_beginNSTagRegex.Match(xml).Success)
             {
                 return xml;
-                xml = _beginNSTagRegex.Replace(xml, delegate (Match m)
-                {
-                    return m.Groups[1].Value + ":" + nodeName + m.Groups[3].Value;
-                }, 1);
-                xml = _endNSTagRegex.Replace(xml, delegate (Match m)
-                {
-                    return m.Groups[2].Value + "</{0}:{1}>".FormatString(m.Groups[1].Value, nodeName);
-                }, 1);
             }
             else
             {
@@ -875,121 +867,6 @@ namespace ChoETL
                 retainXmlAttributesAsNative, nullValueHandling, defaultNSPrefix, nsMgr, ignoreFieldValueMode, turnOffPluralization, ignoreNSPrefix: ignoreNSPrefix,
                 includeAllSchemaNS: includeAllSchemaNS));
 
-            if (element.Name.LocalName == ChoDynamicObject.DefaultName)
-            {
-                return (ChoUtility.XmlDeserialize<ChoDynamicObject>(element.GetOuterXml()));
-            }
-            ChoDynamicObject obj = new ChoDynamicObject();
-
-            bool hasAtts = element.Attributes().Count() > 0;
-            foreach (var attr in element.Attributes())
-            {
-                if (obj.ContainsKey(attr.Name.LocalName.FixName()))
-                    continue;
-
-                obj.Add(attr.Name.LocalName.FixName(), attr.Value);
-            }
-
-            if (element.Elements().Count() > 0)
-            {
-                var grp = element.Elements().GroupBy(e => e.Name.LocalName).Select(g => new KeyValuePair<string, XElement[]>(g.Key, g.ToArray()));
-                if (grp.Count() == 1)
-                {
-                    if (hasAtts)
-                    {
-                        var ele1 = grp.First().Value.FirstOrDefault();
-                        obj.Add(ele1.Name.LocalName.FixName(), grp.First().Value.Select(ele =>
-                        {
-                            if (ele.Name.LocalName == ChoDynamicObject.DefaultName)
-                            {
-                                return (ChoUtility.XmlDeserialize<ChoDynamicObject>(ele.GetOuterXml()));
-                            }
-                            else
-                                return ele.Elements().Count() > 0 || ele.Attributes().Count() > 0 ? ToDynamic(ele, false) : ele.NilAwareValue();
-                        }).ToArray());
-
-                    }
-                    else
-                    {
-                        return grp.First().Value.Select(ele =>
-                        {
-                            if (ele.Name.LocalName == ChoDynamicObject.DefaultName)
-                            {
-                                return (ChoUtility.XmlDeserialize<ChoDynamicObject>(ele.GetOuterXml()));
-                            }
-                            else
-                                return ele.Elements().Count() > 0 || ele.Attributes().Count() > 0 ? ToDynamic(ele, false) : ele.NilAwareValue();
-                        }).ToArray();
-
-                    }
-                }
-                else
-                {
-                    foreach (var ge in grp)
-                    {
-                        if (ge.Value.Length == 1)
-                        {
-                            var ele = ge.Value.FirstOrDefault();
-                            if (ele.Name.LocalName == ChoDynamicObject.DefaultName)
-                                obj.Add(ele.Name.LocalName.FixName(), (ChoUtility.XmlDeserialize<ChoDynamicObject>(ele.GetOuterXml())));
-                            else
-                                obj.Add(ele.Name.LocalName.FixName(), ele.Elements().Count() > 0 || ele.Attributes().Count() > 0 ? ToDynamic(ele, false) : ele.NilAwareValue());
-                        }
-                        else
-                        {
-                            obj.Add(element.Name.LocalName.FixName(), ge.Value.Select(ele =>
-                            {
-                                if (ele.Name.LocalName == ChoDynamicObject.DefaultName)
-                                {
-                                    return (ChoUtility.XmlDeserialize<ChoDynamicObject>(ele.GetOuterXml()));
-                                }
-                                else
-                                    return ele.Elements().Count() > 0 || ele.Attributes().Count() > 0 ? ToDynamic(ele, false) : ele.NilAwareValue();
-                            }).ToArray());
-                        }
-                    }
-                }
-            }
-            else
-            {
-                if (topLevel)
-                    return element.NilAwareValue();
-                else
-                    obj.AddOrUpdate(element.Name.LocalName.FixName(), element.NilAwareValue());
-            }
-
-
-            //obj.AddOrUpdate(element.Name.LocalName, ToDynamicChild(element));
-            return obj;
-
-            foreach (var attr in element.Attributes())
-            {
-                if (obj.ContainsKey(attr.Name.LocalName))
-                    continue;
-
-                obj.Add(attr.Name.LocalName, attr.Value);
-            }
-
-            if (element.Elements().Count() > 0)
-            {
-                if (element.Elements().Count() == 1)
-                {
-                    var ele = element.Elements().FirstOrDefault();
-                    obj.Add(ele.Name.LocalName, ToDynamic(ele));
-                }
-                else
-                {
-                    int counter = 0;
-                    foreach (var ele in element.Elements().Select(r => ToDynamic(r)).ToArray())
-                        obj.Add((counter++).ToString(), ele);
-                }
-            }
-            else
-            {
-                obj.AddOrUpdate(element.Name.LocalName, element.NilAwareValue());
-
-            }
-            return obj;
         }
 
         //private static object ToDynamicChild(XElement element)

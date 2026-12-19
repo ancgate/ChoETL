@@ -19,7 +19,6 @@ namespace ChoETL
         private IChoNotifyRecordFieldWrite _callbackRecordFieldWrite;
         private bool _configCheckDone = false;
         private long _index = 0;
-        private bool _hadHeaderWritten = false;
         internal ChoWriter Writer = null;
         internal Type ElementType = null;
         private Lazy<List<object>> _recBuffer = null;
@@ -44,7 +43,7 @@ namespace ChoETL
             _callbackFileHeaderWrite = ChoMetadataObjectCache.CreateMetadataObject<IChoNotifyFileHeaderWrite>(recordType);
             _callbackRecordWrite = ChoMetadataObjectCache.CreateMetadataObject<IChoNotifyRecordWrite>(recordType);
             _callbackFileWrite = ChoMetadataObjectCache.CreateMetadataObject<IChoNotifyFileWrite>(recordType);
-            _callbackRecordFieldWrite = ChoMetadataObjectCache.CreateMetadataObject<IChoNotifyRecordFieldWrite>(recordType);
+            _callbackRecordFieldWrite = ChoMetadataObjectCache.CreateMetadataObject<IChoNotifyRecordFieldWrite>(recordType) ?? configuration.ParentNotifyRecordFieldWriteObject;
 
             System.Threading.Thread.CurrentThread.CurrentCulture = Configuration.Culture;
 
@@ -993,7 +992,6 @@ namespace ChoETL
 
                     //sw.Write("{1}{0}", header, HasExcelSeparator ? Configuration.EOLDelimiter : "");
                     Write(sw, header);
-                    _hadHeaderWritten = true;
                 }
             }
         }

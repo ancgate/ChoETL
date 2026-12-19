@@ -276,6 +276,8 @@ namespace ChoETL
                     if (config == null)
                         throw new ChoParserException("No parser found to parse record line.");
 
+                    config.ParentNotifyRecordFieldReadObject = Configuration.NotifyRecordFieldReadObject;
+
                     if (config.GetType() == typeof(ChoCSVRecordConfiguration))
                     {
                         var r = ChoCSVReader.LoadText(rec.GetType(), pair.Item2, config as ChoCSVRecordConfiguration, Configuration.Encoding, Configuration.BufferSize, TraceSwitch, Reader);

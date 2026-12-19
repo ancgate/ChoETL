@@ -18,7 +18,14 @@ namespace ChoETL
         public event EventHandler<ChoRowsLoadedEventArgs> RowsLoaded;
         public event EventHandler<ChoEventArgs<IDictionary<string, Type>>> MembersDiscovered;
         public event EventHandler<ChoRecordFieldTypeAssessmentEventArgs> RecordFieldTypeAssessment;
-        public event EventHandler<ChoEventArgs<IDictionary<string, Type>>> DataReaderMembersDiscovered;
+        /// <summary>
+        /// Never raised. Kept so existing code that subscribes to it still compiles.
+        /// </summary>
+        public event EventHandler<ChoEventArgs<IDictionary<string, Type>>> DataReaderMembersDiscovered
+        {
+            add { }
+            remove { }
+        }
 
         public TraceSwitch TraceSwitch = ChoETLFramework.TraceSwitch;
 

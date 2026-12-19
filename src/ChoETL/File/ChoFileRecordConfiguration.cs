@@ -14,6 +14,9 @@ namespace ChoETL
     [DataContract]
     public abstract class ChoFileRecordConfiguration : ChoRecordConfiguration
     {
+        //Field-level notifiers forwarded by the manifold reader/writer to the CSV/fixed-length reader or writer it delegates to.
+        internal IChoNotifyRecordFieldRead ParentNotifyRecordFieldReadObject;
+        internal IChoNotifyRecordFieldWrite ParentNotifyRecordFieldWriteObject;
         protected HashSet<string> IgnoreFields
         {
             get;

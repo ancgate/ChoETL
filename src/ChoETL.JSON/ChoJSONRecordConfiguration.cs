@@ -213,7 +213,9 @@ namespace ChoETL
                     }
 
                     if (_jsonSerializerSettings.Context.Context == null)
+#pragma warning disable SYSLIB0050 // StreamingContextStates is obsolete with formatter serialization; Newtonsoft still passes this context to serialization callbacks
                         _jsonSerializerSettings.Context = new System.Runtime.Serialization.StreamingContext(System.Runtime.Serialization.StreamingContextStates.All, new ChoDynamicObject());
+#pragma warning restore SYSLIB0050
 
                     if (InspectConverters != null)
                         InspectConverters(_jsonSerializerSettings);
@@ -1355,7 +1357,7 @@ namespace ChoETL
             return GetConvertersForTypePrivate(fieldType, value);
         }
 
-        object[] IChoDynamicObjectRecordConfiguration.GetConverterParamsForType(Type fieldType, object value = null)
+        object[] IChoDynamicObjectRecordConfiguration.GetConverterParamsForType(Type fieldType, object value)
         {
             return GetConverterParamsForTypePrivate(fieldType, value);
         }

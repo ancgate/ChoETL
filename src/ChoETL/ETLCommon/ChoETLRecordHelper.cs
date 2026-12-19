@@ -570,7 +570,7 @@ namespace ChoETL
                         if (recObject != null && !configuration.Validator(recObject))
                             throw new ValidationException("Failed to validate '{0}' object. {1}".FormatString(recObject.GetType().FullName, Environment.NewLine));
                     }
-                    catch (ValidationException vEx)
+                    catch (ValidationException)
                     {
                         throw;
                     }
@@ -593,7 +593,7 @@ namespace ChoETL
                         if (!fieldConfig.Validator(dict[fn]))
                             throw new ValidationException("Failed to validate '{0}' member. {1}".FormatString(fn, Environment.NewLine));
                     }
-                    catch (ValidationException vEx)
+                    catch (ValidationException)
                     {
                         throw;
                     }

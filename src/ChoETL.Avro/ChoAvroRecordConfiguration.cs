@@ -38,7 +38,7 @@ namespace ChoETL
             get;
             set;
         }
-        public ICollection<Type> KnownTypes { get; set; } = new HashSet<Type>();
+        public new ICollection<Type> KnownTypes { get; set; } = new HashSet<Type>();
 
         public int SyncNumberOfObjects { get; set; }
 
@@ -737,7 +737,6 @@ namespace ChoETL
                 {
                     Dictionary<string, ChoAvroRecordFieldConfiguration> dict = new Dictionary<string, ChoAvroRecordFieldConfiguration>(StringComparer.CurrentCultureIgnoreCase);
                     string name = null;
-                    int index = 0;
                     foreach (var kvp in jObject)
                     {
                         name = kvp.Key;
@@ -754,7 +753,6 @@ namespace ChoETL
                 }
                 else if (!fieldNames.IsNullOrEmpty())
                 {
-                    int index = 0;
 
                     foreach (string fn in fieldNames)
                     {
@@ -1152,7 +1150,6 @@ namespace ChoETL
                 propertyName = propertyName.SplitNTrim(".").LastOrDefault();
                 if (!AvroRecordFieldConfigurations.Any(fc => fc.DeclaringMemberInternal == fqm && fc.ArrayIndex == null))
                 {
-                    int fieldPosition = 0;
 
                     var c = new ChoAvroRecordFieldConfiguration(propertyName, attr, otherAttrs);
                     if (pd != null)
@@ -1270,7 +1267,6 @@ namespace ChoETL
                 }
                 else
                 {
-                    int priority = 0;
 
                     //Remove collection config member
                     var fcs1 = AvroRecordFieldConfigurations.Where(o => o.Name == fqn).ToArray();

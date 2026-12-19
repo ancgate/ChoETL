@@ -40,7 +40,7 @@ namespace ChoETL
         {
             ChoGuard.ArgumentNotNull(configuration, "Configuration");
             Configuration = configuration;
-            _callbackRecordFieldRead = ChoMetadataObjectCache.CreateMetadataObject<IChoNotifyRecordFieldRead>(recordType);
+            _callbackRecordFieldRead = ChoMetadataObjectCache.CreateMetadataObject<IChoNotifyRecordFieldRead>(recordType) ?? configuration.ParentNotifyRecordFieldReadObject;
             _callbackFileRead = ChoMetadataObjectCache.CreateMetadataObject<IChoNotifyFileRead>(recordType);
             _callbackRecordRead = ChoMetadataObjectCache.CreateMetadataObject<IChoNotifyRecordRead>(recordType);
             _customColumnMappableRecord = ChoMetadataObjectCache.CreateMetadataObject<IChoCustomColumnMappable>(recordType);
@@ -158,7 +158,6 @@ namespace ChoETL
                     yield break;
                 }
 
-                var i = 0;
                 foreach (var x in items.ReadLines().Skip(hasHeader))
                 {
                     yield return x.ToString(); // reader(x, i++);
@@ -166,7 +165,6 @@ namespace ChoETL
 
                 while (items.FillBuffer() > 0)
                 {
-                    i = 0;
                     foreach (var x in items.ReadLines())
                     {
                         yield return x.ToString(); // reader(x, i++);

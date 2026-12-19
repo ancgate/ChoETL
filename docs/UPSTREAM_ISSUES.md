@@ -138,6 +138,29 @@ Regression safety: the upstream test suites (CSV reader/writer, JSON reader/writ
 8. **`FlattenByJsonPath`** records include the root object's scalar fields, as `FlattenByNodeName` records already did.
 9. **`IgnoreDictionaryFieldPrefix`**: when two flattened members would get the same key, the later one keeps its prefixed name instead of failing.
 10. **Parquet INT96 timestamps** are always read as DateTime, regardless of `TreatBigIntegersAsDates`.
+11. **Fixed-length `EmptyLineFound`** handlers now run; their `Continue` value decides whether the empty line is skipped. Before, `ChoFixedLengthReader` hid the base event and never raised it.
+12. **`ChoXmlReader.LoadXElements`** returns each record once. It used to return every record twice.
+13. **Manifold `NotifyRecordReadType` / `NotifyRecordWriteType`** now take effect. Before, the callback objects were never created.
+
+## Compiler warnings
+
+The solution builds with **0 warnings** (about 350 before) on every target. The .NET Framework 4.8 sources also compile without warnings. Most warnings were fixed in the code, and seven of them were real bugs:
+- the three behaviour changes above (11 to 13);
+- `ChoRecordConfigurationConstructArgs.RecordType` was never set;
+- `ChoCurrency.Equals`/`GetHashCode` threw on `default(ChoCurrency)`;
+- `Stream.Read` calls assumed one read fills the buffer;
+- the JSON contract resolver's field lookup always returned null.
+
+Warnings that are suppressed on purpose, each with a comment at the site:
+
+| Warning | Where | Why it stays |
+|---|---|---|
+| CS8002 | `ChoETL.Avro.csproj` | `Microsoft.Avro.Core` is not strong-named. Dropping ChoETL.Avro's strong name would change its identity for existing users. |
+| CS0618 | `BsonObjectIdConverter` in the JSON contract resolver | Newtonsoft marks it obsolete, but removing it would stop `BsonObjectId` values from serializing. |
+| SYSLIB0050 | `StreamingContextStates.All` (JSON), `TypeAttributes.Serializable` (dynamic classes) | Newtonsoft still passes the streaming context to serialization callbacks, and generated types stay `[Serializable]`. |
+| SYSLIB0001 | UTF-7 BOM detection in `ChoFile` | Files with a UTF-7 byte-order mark are still decoded as UTF-7. |
+
+APIs that do nothing on .NET 5+ (`PrepareConstrainedRegions`, `GlobalAssemblyCache`, `Thread.ResetAbort`, `SecurityPermission`) are compiled only for older targets. Formatter-serialization constructors carry `[Obsolete(DiagnosticId = "SYSLIB0051")]` on .NET 8+, as the runtime's own exceptions do.
 
 ## Deferred work
 

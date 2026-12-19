@@ -132,7 +132,6 @@ namespace ChoETL
                 yield return Marshall(records.Current);
         }
 
-        Type marshallType = null;
         private object Marshall(object rec)
         {
             if (rec == null)
@@ -530,14 +529,6 @@ namespace ChoETL
                 if (_beginNSTagRegex.Match(xml).Success)
                 {
                     return xml;
-                    xml = _beginNSTagRegex.Replace(xml, delegate (Match m)
-                    {
-                        return m.Groups[1].Value + ":" + nodeName + m.Groups[3].Value;
-                    }, 1);
-                    xml = _endNSTagRegex.Replace(xml, delegate (Match m)
-                    {
-                        return m.Groups[2].Value + "</{0}:{1}>".FormatString(m.Groups[1].Value, nodeName);
-                    }, 1);
                 }
                 else
                 {
@@ -571,14 +562,6 @@ namespace ChoETL
                 if (_beginNSTagRegex.Match(xml).Success)
                 {
                     return xml;
-                    xml = _beginNSTagRegex.Replace(xml, delegate (Match m)
-                    {
-                        return m.Groups[1].Value + ":" + nodeName + m.Groups[3].Value;
-                    }, 1);
-                    xml = _endNSTagRegex.Replace(xml, delegate (Match m)
-                    {
-                        return m.Groups[2].Value + "</{0}:{1}>".FormatString(m.Groups[1].Value, nodeName);
-                    }, 1);
                 }
                 else
                 {
@@ -1662,17 +1645,6 @@ namespace ChoETL
                 }
                 return xml;
             }
-            // Format the XML text.
-            StringWriter sw = new StringWriter();
-            XmlTextWriter xw = new XmlTextWriter(sw);
-            xw.Formatting = Formatting.Indented;
-
-            XmlDocument xml_document = new XmlDocument();
-            xml_document.LoadXml(xml);
-            xml_document.WriteTo(xw);
-
-            // Display the result.
-            return sw.ToString();
         }
         //private string SerializeObject(string propName, object value, Attribute[] attrs)
         //{

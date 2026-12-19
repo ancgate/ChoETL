@@ -275,7 +275,7 @@ namespace ChoETL
                         {
                             if (stream == null) return null;
                             var block = new byte[stream.Length];
-                            stream.Read(block, 0, block.Length);
+                            ChoUtility.ReadFully(stream, block, 0, block.Length);
                             return Assembly.Load(block);
                         }
                     }

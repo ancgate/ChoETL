@@ -714,7 +714,7 @@ namespace ChoETL
             {
                 MemoryStream memStream = new MemoryStream();
                 memStream.SetLength(fileStream.Length);
-                fileStream.Read(memStream.GetBuffer(), 0, (int)fileStream.Length);
+                ChoUtility.ReadFully(fileStream, memStream.GetBuffer(), 0, (int)fileStream.Length);
                 return memStream;
             }
         }
