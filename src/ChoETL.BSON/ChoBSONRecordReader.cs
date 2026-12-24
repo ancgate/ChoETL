@@ -1,17 +1,12 @@
-﻿using System;
-using System.Collections;
+﻿using Newtonsoft.Json;
+using Newtonsoft.Json.Bson;
+using Newtonsoft.Json.Linq;
+using System;
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
-using System.Data;
 using System.Diagnostics;
-using System.Dynamic;
-using System.Globalization;
-using System.IO;
 using System.Linq;
 using System.Reflection;
-using System.Text;
-using System.Threading.Tasks;
 
 namespace ChoETL
 {
@@ -44,112 +39,92 @@ namespace ChoETL
             System.Threading.Thread.CurrentThread.CurrentCulture = Configuration.Culture;
         }
 
-        public IEnumerable<T> AsEnumerable<T>(object source, Func<object, bool?> filterFunc = null)
-        {
-            if (source == null)
-                yield break;
-
-            IAvroReader<T> sr = source as IAvroReader<T>;
-            ChoGuard.ArgumentNotNull(sr, "AvroReader");
-
-            InitializeRecordConfiguration(Configuration);
-
-            if (!RaiseBeginLoad(sr))
-                yield break;
-
-            foreach (var item in AsEnumerable(ReadObjects<T>(sr).OfType<object>(), TraceSwitch, filterFunc))
-            {
-                yield return (T)item;
-            }
-
-            RaiseEndLoad(sr);
-        }
-
         public override IEnumerable<object> AsEnumerable(object source, Func<object, bool?> filterFunc = null)
         {
+            Configuration.ResetStatesInternal();
             if (source == null)
                 yield break;
 
-            object sr = source as IAvroReader<object>;
-            ChoGuard.ArgumentNotNull(sr, "AvroReader");
+            JsonReader sr = source as JsonReader;
+            ChoGuard.ArgumentNotNull(sr, "BsonDataReader");
 
             InitializeRecordConfiguration(Configuration);
 
             if (!RaiseBeginLoad(sr))
                 yield break;
 
-            //foreach (var item in AsEnumerable(ReadObjects(sr), TraceSwitch, filterFunc))
-            //{
-            //    yield return item;
-            //}
+            foreach (var item in AsEnumerable(ReadDocuments(sr), TraceSwitch, filterFunc))
+                yield return item;
 
             RaiseEndLoad(sr);
         }
 
-        private IEnumerable<T> ReadObjects<T>(IAvroReader<T> sr, Func<object, bool?> filterFunc = null)
+        private IEnumerable<JObject> ReadDocuments(JsonReader reader)
         {
-            using (var streamReader = new SequentialReader<T>(sr))
+            while (reader.Read())
             {
-                foreach (var item in streamReader.Objects)
-                    yield return item;
+                if (reader.TokenType == JsonToken.StartArray)
+                {
+                    foreach (var item in JArray.Load(reader))
+                    {
+                        if (item.Type == JTokenType.Null || item.Type == JTokenType.Undefined)
+                            continue;
+
+                        JObject doc = item as JObject;
+                        if (doc == null)
+                            throw new ChoParserException("Invalid '{0}' array item found. A BSON record must be a document.".FormatString(item.Type));
+
+                        yield return doc;
+                    }
+                }
+                else if (reader.TokenType == JsonToken.StartObject)
+                    yield return JObject.Load(reader);
+                else
+                    throw new ChoParserException("Invalid '{0}' token found. A BSON record must be a document.".FormatString(reader.TokenType));
+
+                if (!Configuration.SupportMultipleContent)
+                    yield break;
             }
         }
 
-        private IEnumerable<object> AsEnumerable(IEnumerable<object> objs, TraceSwitch traceSwitch, Func<object, bool?> filterFunc = null)
+        private IEnumerable<object> AsEnumerable(IEnumerable<JObject> documents, TraceSwitch traceSwitch, Func<object, bool?> filterFunc = null)
         {
             TraceSwitch = traceSwitch;
 
             long counter = 0;
-            Tuple<long, object> pair = null;
-            bool? skip = false;
+            Tuple<long, JObject> pair = null;
+            bool skip = false;
             bool? skipUntil = true;
             bool? doWhile = true;
             bool abortRequested = false;
-            List<object> buffer = new List<object>();
-            IDictionary<string, Type> recFieldTypes = null;
 
-            foreach (var obj in objs)
+            foreach (var doc in documents)
             {
-                pair = new Tuple<long, object>(++counter, obj);
+                pair = new Tuple<long, JObject>(++counter, doc);
                 skip = false;
 
-                if (skipUntil != null)
+                if (skipUntil != null && skipUntil.Value)
                 {
-                    if (skipUntil.Value)
-                    {
-                        skipUntil = RaiseSkipUntil(pair);
-                        if (skipUntil == null)
-                        {
-
-                        }
-                        else
-                        {
-                            skip = skipUntil.Value;
-                        }
-                    }
+                    skipUntil = RaiseSkipUntil(pair);
+                    if (skipUntil != null)
+                        skip = skipUntil.Value;
                 }
-                if (skip == null)
-                    break;
-                if (skip.Value)
+                if (skip)
                     continue;
 
                 if (!_configCheckDone)
                 {
-                    if (Configuration.SupportsMultiRecordTypes && Configuration.RecordSelector != null && !Configuration.RecordTypeMapped)
-                    {
-                    }
-                    else
-                        Configuration.Validate(pair);
-                    var dict = Configuration.BSONRecordFieldConfigurations.ToDictionary(i => i.Name, i => i.FieldType == null ? null : i.FieldType);
-                    if (Configuration.MaxScanRows == 0)
-                        RaiseMembersDiscovered(dict);
+                    Configuration.ValidateInternal(pair);
+                    var dict = Configuration.BSONRecordFieldConfigurations.ToDictionary(i => i.Name, i => i.FieldType);
+                    RaiseMembersDiscovered(dict);
                     Configuration.UpdateFieldTypesIfAny(dict);
                     _configCheckDone = true;
                 }
 
-                object rec = null;
                 if (TraceSwitch.TraceVerbose)
-                    ChoETLFramework.WriteLog(TraceSwitch.TraceVerbose, "Loading node [{0}]...".FormatString(pair.Item1));
+                    ChoETLFramework.WriteLog(TraceSwitch.TraceVerbose, "Loading document [{0}]...".FormatString(pair.Item1));
+
+                object rec = Configuration.IsDynamicObjectInternal ? NewDynamicRecord() : ChoActivator.CreateInstance(RecordType);
 
                 if (!LoadNode(pair, ref rec))
                     yield break;
@@ -157,33 +132,7 @@ namespace ChoETL
                 if (rec == null)
                     continue;
 
-                if (!Configuration.SupportsMultiRecordTypes && Configuration.IsDynamicObject)
-                {
-                    if (Configuration.AreAllFieldTypesNull && Configuration.AutoDiscoverFieldTypes && Configuration.MaxScanRows > 0 && counter <= Configuration.MaxScanRows)
-                    {
-                        buffer.Add(rec);
-                        if (recFieldTypes == null)
-                            recFieldTypes = Configuration.BSONRecordFieldConfigurations.ToDictionary(i => i.FieldName, i => i.FieldType == null ? null : i.FieldType);
-                        RaiseRecordFieldTypeAssessment(recFieldTypes, (IDictionary<string, object>)rec, counter == Configuration.MaxScanRows);
-                        if (counter == Configuration.MaxScanRows)
-                        {
-                            Configuration.UpdateFieldTypesIfAny(recFieldTypes);
-                            var dict = recFieldTypes = Configuration.BSONRecordFieldConfigurations.ToDictionary(i => i.FieldName, i => i.FieldType == null ? null : i.FieldType);
-                            RaiseMembersDiscovered(dict);
-
-                            foreach (object rec1 in buffer)
-                                yield return new ChoDynamicObject(MigrateToNewSchema(rec1 as IDictionary<string, object>, recFieldTypes));
-
-                            buffer.Clear();
-                        }
-                    }
-                    else
-                    {
-                        yield return rec;
-                    }
-                }
-                else
-                    yield return rec;
+                yield return rec;
 
                 if (Configuration.NotifyAfter > 0 && pair.Item1 % Configuration.NotifyAfter == 0)
                 {
@@ -203,72 +152,31 @@ namespace ChoETL
                 }
             }
 
-            if (!Configuration.SupportsMultiRecordTypes && Configuration.IsDynamicObject)
-            {
-                if (buffer.Count > 0)
-                {
-                    Configuration.UpdateFieldTypesIfAny(recFieldTypes);
-                    var dict = recFieldTypes = Configuration.BSONRecordFieldConfigurations.ToDictionary(i => i.FieldName, i => i.FieldType == null ? null : i.FieldType);
-                    RaiseMembersDiscovered(dict);
-
-                    foreach (object rec1 in buffer)
-                        yield return new ChoDynamicObject(MigrateToNewSchema(rec1 as IDictionary<string, object>, recFieldTypes));
-                }
-            }
-
             if (!abortRequested && pair != null)
-                RaisedRowsLoaded(pair.Item1);
+                RaisedRowsLoaded(pair.Item1, true);
         }
 
-        private bool LoadNode(Tuple<long, object> pair, ref object rec)
+        private ChoDynamicObject NewDynamicRecord()
         {
-            bool ignoreFieldValue = pair.Item2.IgnoreFieldValue(Configuration.IgnoreFieldValueMode);
-            if (ignoreFieldValue)
-                return false;
-            else if (pair.Item2 == null && !Configuration.IsDynamicObject)
+            return new ChoDynamicObject()
             {
-                rec = RecordType.CreateInstanceAndDefaultToMembers(Configuration.RecordFieldConfigurationsDict.ToDictionary(kvp => kvp.Key, kvp => kvp.Value as ChoRecordFieldConfiguration));
-                return true;
-            }
+                ThrowExceptionIfPropNotExists = Configuration.ThrowExceptionIfDynamicPropNotExists == null ? ChoDynamicObjectSettings.ThrowExceptionIfPropNotExists : Configuration.ThrowExceptionIfDynamicPropNotExists.Value,
+            };
+        }
 
-            if (Configuration.SupportsMultiRecordTypes && Configuration.RecordSelector != null)
-            {
-                Type recType = Configuration.RecordSelector(pair);
-                if (recType == null)
-                {
-                    if (Configuration.IgnoreIfNoRecordTypeFound)
-                    {
-                        ChoETLFramework.WriteLog(TraceSwitch.TraceVerbose, $"No record type found for [{pair.Item1}] line to parse.");
-                        return true;
-                    }
-                    else
-                        throw new ChoParserException($"No record type found for [{pair.Item1}] line to parse.");
-                }
-
-                if (!Configuration.RecordTypeMapped)
-                {
-                    Configuration.MapRecordFields(recType);
-                    Configuration.Validate(null);
-                }
-
-                rec = recType.IsDynamicType() ? new ChoDynamicObject() { ThrowExceptionIfPropNotExists = true } : ChoActivator.CreateInstance(recType);
-                RecordType = recType;
-            }
-            else if (Configuration.IsDynamicObject)
-                rec = Configuration.IsDynamicObject ? new ChoDynamicObject() { ThrowExceptionIfPropNotExists = true } : ChoActivator.CreateInstance(RecordType);
-
+        private bool LoadNode(Tuple<long, JObject> pair, ref object rec)
+        {
             try
             {
-                if (!RaiseBeforeRecordLoad(rec, ref pair))
+                bool isHandled = false;
+                if (!RaiseBeforeRecordLoad(rec, ref pair, ref isHandled))
                 {
                     ChoETLFramework.WriteLog(TraceSwitch.TraceVerbose, "Skipping...");
                     rec = null;
                     return true;
                 }
-                //if (Configuration.CustomNodeSelecter != null)
-                //{
-                //    pair = new Tuple<long, object>(pair.Item1, Configuration.CustomNodeSelecter(pair.Item2));
-                //}
+                if (isHandled)
+                    return true;
 
                 if (pair.Item2 == null)
                 {
@@ -276,12 +184,11 @@ namespace ChoETL
                     return true;
                 }
 
-                if (!FillRecord(ref rec, pair))
+                if (!FillRecord(rec, pair))
                     return false;
 
                 if ((Configuration.ObjectValidationMode & ChoObjectValidationMode.ObjectLevel) == ChoObjectValidationMode.ObjectLevel)
                     rec.DoObjectLevelValidation(Configuration, Configuration.BSONRecordFieldConfigurations);
-
 
                 bool skip = false;
                 if (!RaiseAfterRecordLoad(rec, pair, ref skip))
@@ -299,11 +206,6 @@ namespace ChoETL
                 {
                     if (!RaiseRecordLoadError(rec, pair, ex))
                         throw;
-                    else
-                    {
-                        //ChoETLFramework.WriteLog(TraceSwitch.TraceError, "Error [{0}] found. Ignoring record...".FormatString(ex.Message));
-                        //rec = null;
-                    }
                 }
                 else
                 {
@@ -317,11 +219,6 @@ namespace ChoETL
                     {
                         if (!RaiseRecordLoadError(rec, pair, ex))
                             throw;
-                        else
-                        {
-                            //ChoETLFramework.WriteLog(TraceSwitch.TraceError, "Error [{0}] found. Ignoring record...".FormatString(ex.Message));
-                            //rec = null;
-                        }
                     }
                     else
                         throw;
@@ -333,128 +230,125 @@ namespace ChoETL
             return true;
         }
 
+        private struct FieldToken
+        {
+            public ChoBSONRecordFieldConfiguration Config;
+            public JToken Token;
+            public bool Found;
+        }
+
+        private IEnumerable<FieldToken> GetFieldTokens(JObject node)
+        {
+            if (Configuration.IsDynamicObjectInternal && Configuration.AreFieldsAutoDiscovered)
+            {
+                //Fields were discovered from the data: every document contributes its own keys.
+                foreach (var prop in node.Properties())
+                {
+                    var fc = Configuration.GetFieldConfigurationForKey(prop.Name);
+                    if (fc != null)
+                        yield return new FieldToken { Config = fc, Token = prop.Value, Found = true };
+                }
+            }
+            else
+            {
+                foreach (var fc in Configuration.BSONRecordFieldConfigurations)
+                {
+                    if (Configuration.IgnoredFields.Contains(fc.Name))
+                        continue;
+
+                    JToken token;
+                    bool found = node.TryGetValue(fc.FieldName, out token)
+                        || node.TryGetValue(fc.FieldName, StringComparison.OrdinalIgnoreCase, out token);
+
+                    yield return new FieldToken { Config = fc, Token = token, Found = found };
+                }
+            }
+        }
+
         object fieldValue = null;
         ChoBSONRecordFieldConfiguration fieldConfig = null;
         PropertyInfo pi = null;
 
-        private bool FillRecord(ref object rec, Tuple<long, object> pair)
+        private bool FillRecord(object rec, Tuple<long, JObject> pair)
         {
-            long lineNo;
+            JObject node = pair.Item2;
 
-            lineNo = pair.Item1;
-            var node = pair.Item2;
-
-            fieldValue = null;
-            fieldConfig = null;
-            pi = null;
-
-            rec = pair.Item2;
-            /*
-            object rootRec = rec;
-            foreach (KeyValuePair<string, ChoAvroRecordFieldConfiguration> kvp in Configuration.RecordFieldConfigurationsDict)
+            foreach (var field in GetFieldTokens(node).ToArray())
             {
-                if (!Configuration.SupportsMultiRecordTypes && Configuration.IsDynamicObject)
-                {
-                    if (Configuration.IgnoredFields.Contains(kvp.Key))
-                        continue;
-                }
-
+                fieldConfig = field.Config;
+                string name = fieldConfig.Name;
                 fieldValue = null;
-                fieldConfig = kvp.Value;
-                if (Configuration.PIDict != null)
-                {
-                    // if FieldName is set
-                    if (!string.IsNullOrEmpty(fieldConfig.FieldName))
-                    {
-                        // match using FieldName
-                        Configuration.PIDict.TryGetValue(fieldConfig.FieldName, out pi);
-                    }
-                    else
-                    {
-                        // otherwise match usign the property name
-                        Configuration.PIDict.TryGetValue(kvp.Key, out pi);
-                    }
-                }
+                pi = null;
 
-                rec = GetDeclaringRecord(kvp.Value.DeclaringMember, rootRec);
+                if (!Configuration.IsDynamicObjectInternal && Configuration.PIDictInternal != null)
+                    Configuration.PIDictInternal.TryGetValue(name, out pi);
 
-                if (!node.ContainsKey(kvp.Value.FieldName))
+                if (!field.Found)
                 {
                     if (Configuration.ColumnCountStrict)
                         throw new ChoParserException("No matching '{0}' field found.".FormatString(fieldConfig.FieldName));
+
+                    //Leave members the document does not have untouched (keeps initializers), unless a default is configured.
+                    if (!Configuration.IsDynamicObjectInternal && !fieldConfig.IsDefaultValueSpecifiedInternal)
+                        continue;
                 }
 
-                fieldValue = node[kvp.Value.FieldName];
-
-                if (!RaiseBeforeRecordFieldLoad(rec, pair.Item1, kvp.Key, ref fieldValue))
+                fieldValue = field.Token;
+                if (!RaiseBeforeRecordFieldLoad(rec, pair.Item1, name, ref fieldValue))
                     continue;
+
                 try
                 {
-                    if (!Configuration.SupportsMultiRecordTypes && Configuration.IsDynamicObject)
-                    {
-                    }
-                    else
-                    {
-                        if (pi != null)
-                            kvp.Value.FieldType = pi.PropertyType;
-                        else
-                            kvp.Value.FieldType = typeof(string);
-                    }
+                    if (!Configuration.IsDynamicObjectInternal && pi == null)
+                        throw new ChoMissingRecordFieldException("Missing '{0}' property in {1} type.".FormatString(name, ChoType.GetTypeName(rec)));
 
-                    object v1 = node;
+                    object v1 = fieldValue;
                     if (fieldConfig.CustomSerializer != null)
-                        fieldValue = fieldConfig.CustomSerializer(v1);
-                    else if (RaiseRecordFieldDeserialize(rec, pair.Item1, kvp.Key, ref v1))
+                        fieldValue = fieldConfig.CustomSerializer(fieldValue);
+                    else if (RaiseRecordFieldDeserialize(rec, pair.Item1, name, ref v1))
                         fieldValue = v1;
                     else if (fieldConfig.PropCustomSerializer != null)
-                        fieldValue = ChoCustomSerializer.Deserialize(v1, fieldConfig.FieldType, fieldConfig.PropCustomSerializer, fieldConfig.PropCustomSerializerParams, Configuration.Culture, fieldConfig.Name);
+                        fieldValue = ChoCustomSerializer.Deserialize(fieldValue, fieldConfig.FieldType, fieldConfig.PropCustomSerializer, fieldConfig.PropCustomSerializerParams, Configuration.Culture, fieldConfig.Name);
+                    else if (fieldValue is JToken)
+                        fieldValue = ToFieldValue((JToken)fieldValue, Configuration.IsDynamicObjectInternal ? fieldConfig.FieldType : pi.PropertyType);
+
+                    if (fieldConfig.IgnoreFieldValueMode == null)
+                    {
+                        if (fieldValue.IsObjectNullOrEmpty() && fieldConfig.IsDefaultValueSpecifiedInternal)
+                            fieldValue = fieldConfig.DefaultValue;
+                    }
                     else
                     {
-                        if (!node.ContainsKey(kvp.Value.FieldName))
-                        {
-                            if (Configuration.ColumnCountStrict)
-                                throw new ChoParserException("No matching '{0}' field found.".FormatString(fieldConfig.FieldName));
-                        }
-                        else
-                            fieldValue = node[kvp.Value.FieldName];
+                        bool ignoreFieldValue = fieldValue.IgnoreFieldValue(fieldConfig.IgnoreFieldValueMode);
+                        if (ignoreFieldValue && fieldConfig.IsDefaultValueSpecifiedInternal)
+                            fieldValue = fieldConfig.DefaultValue;
+                        ignoreFieldValue = fieldValue.IgnoreFieldValue(fieldConfig.IgnoreFieldValueMode);
+                        if (ignoreFieldValue)
+                            continue;
                     }
 
-                    bool ignoreFieldValue = fieldValue.IgnoreFieldValue(fieldConfig.IgnoreFieldValueMode);
-                    if (ignoreFieldValue)
-                        fieldValue = fieldConfig.IsDefaultValueSpecified ? fieldConfig.DefaultValue : null;
-
-                    if (!Configuration.SupportsMultiRecordTypes && Configuration.IsDynamicObject)
+                    if (Configuration.IsDynamicObjectInternal)
                     {
                         var dict = rec as IDictionary<string, Object>;
 
-                        dict.ConvertNSetMemberValue(kvp.Key, kvp.Value, ref fieldValue, Configuration.Culture);
+                        dict.ConvertNSetMemberValue(name, fieldConfig, ref fieldValue, Configuration.Culture, config: Configuration);
 
                         if ((Configuration.ObjectValidationMode & ChoObjectValidationMode.MemberLevel) == ChoObjectValidationMode.MemberLevel)
-                            dict.DoMemberLevelValidation(kvp.Key, kvp.Value, Configuration.ObjectValidationMode);
+                            dict.DoMemberLevelValidation(name, fieldConfig, Configuration.ObjectValidationMode);
                     }
                     else
                     {
-                        if (Configuration.SupportsMultiRecordTypes)
-                        {
-                            ChoType.TryGetProperty(rec.GetType(), kvp.Key, out pi);
-                            //*** TODO
-                            //fieldConfig.PI = pi;
-                            //fieldConfig.PropConverters = ChoTypeDescriptor.GetTypeConverters(fieldConfig.PI);
-                            //fieldConfig.PropConverterParams = ChoTypeDescriptor.GetTypeConverterParams(fieldConfig.PI);
-                        }
+                        //Computed (get-only) members are written, but there is nothing to set when reading them back.
+                        if (!pi.CanWrite)
+                            continue;
 
-                        if (pi != null)
-                            rec.ConvertNSetMemberValue(kvp.Key, kvp.Value, ref fieldValue, Configuration.Culture);
-                        else if (RecordType.IsSimple())
-                            rec = ChoConvert.ConvertTo(fieldValue, RecordType, Configuration.Culture);
-                        else
-                            throw new ChoMissingRecordFieldException("Missing '{0}' property in {1} type.".FormatString(kvp.Key, ChoType.GetTypeName(rec)));
+                        rec.ConvertNSetMemberValue(name, fieldConfig, ref fieldValue, Configuration.Culture, config: Configuration);
 
                         if ((Configuration.ObjectValidationMode & ChoObjectValidationMode.MemberLevel) == ChoObjectValidationMode.MemberLevel)
-                            rec.DoMemberLevelValidation(kvp.Key, kvp.Value, Configuration.ObjectValidationMode);
+                            rec.DoMemberLevelValidation(name, fieldConfig, Configuration.ObjectValidationMode);
                     }
 
-                    if (!RaiseAfterRecordFieldLoad(rec, pair.Item1, kvp.Key, fieldValue))
+                    if (!RaiseAfterRecordFieldLoad(rec, pair.Item1, name, fieldValue))
                         return false;
                 }
                 catch (ChoParserException)
@@ -474,18 +368,18 @@ namespace ChoETL
                     ChoETLFramework.HandleException(ref ex);
 
                     if (fieldConfig.ErrorMode == ChoErrorMode.ThrowAndStop)
-                        throw;
+                        throw new ChoReaderException($"Failed to parse '{fieldValue}' value for '{fieldConfig.FieldName}' field.", ex);
 
                     try
                     {
-                        if (!Configuration.SupportsMultiRecordTypes && Configuration.IsDynamicObject)
+                        if (Configuration.IsDynamicObjectInternal)
                         {
                             var dict = rec as IDictionary<string, Object>;
 
-                            if (dict.SetFallbackValue(kvp.Key, kvp.Value, Configuration.Culture, ref fieldValue))
-                                dict.DoMemberLevelValidation(kvp.Key, kvp.Value, Configuration.ObjectValidationMode);
-                            else if (dict.SetDefaultValue(kvp.Key, kvp.Value, Configuration.Culture))
-                                dict.DoMemberLevelValidation(kvp.Key, kvp.Value, Configuration.ObjectValidationMode);
+                            if (dict.SetFallbackValue(name, fieldConfig, Configuration.Culture, ref fieldValue, Configuration))
+                                dict.DoMemberLevelValidation(name, fieldConfig, Configuration.ObjectValidationMode);
+                            else if (dict.SetDefaultValue(name, fieldConfig, Configuration.Culture, Configuration))
+                                dict.DoMemberLevelValidation(name, fieldConfig, Configuration.ObjectValidationMode);
                             else if (ex is ValidationException)
                                 throw;
                             else
@@ -493,10 +387,10 @@ namespace ChoETL
                         }
                         else if (pi != null)
                         {
-                            if (rec.SetFallbackValue(kvp.Key, kvp.Value, Configuration.Culture))
-                                rec.DoMemberLevelValidation(kvp.Key, kvp.Value, Configuration.ObjectValidationMode);
-                            else if (rec.SetDefaultValue(kvp.Key, kvp.Value, Configuration.Culture))
-                                rec.DoMemberLevelValidation(kvp.Key, kvp.Value, Configuration.ObjectValidationMode);
+                            if (rec.SetFallbackValue(name, fieldConfig, Configuration.Culture, Configuration))
+                                rec.DoMemberLevelValidation(name, fieldConfig, Configuration.ObjectValidationMode);
+                            else if (rec.SetDefaultValue(name, fieldConfig, Configuration.Culture, Configuration))
+                                rec.DoMemberLevelValidation(name, fieldConfig, Configuration.ObjectValidationMode);
                             else if (ex is ValidationException)
                                 throw;
                             else
@@ -511,11 +405,12 @@ namespace ChoETL
                         {
                             if (fieldConfig.ErrorMode == ChoErrorMode.IgnoreAndContinue)
                             {
+                                ChoETLFramework.WriteLog(TraceSwitch.TraceError, "Error [{0}] found. Ignoring field...".FormatString(ex.Message));
                                 continue;
                             }
                             else
                             {
-                                if (!RaiseRecordFieldLoadError(rec, pair.Item1, kvp.Key, ref fieldValue, ex))
+                                if (!RaiseRecordFieldLoadError(rec, pair.Item1, name, ref fieldValue, ex))
                                 {
                                     if (ex is ValidationException)
                                         throw;
@@ -526,19 +421,13 @@ namespace ChoETL
                                 {
                                     try
                                     {
-                                        if (Configuration.IsDynamicObject)
+                                        if (Configuration.IsDynamicObjectInternal)
                                         {
                                             var dict = rec as IDictionary<string, Object>;
-
-                                            dict.ConvertNSetMemberValue(kvp.Key, fieldConfig, ref fieldValue, Configuration.Culture);
+                                            dict.ConvertNSetMemberValue(name, fieldConfig, ref fieldValue, Configuration.Culture, config: Configuration);
                                         }
                                         else
-                                        {
-                                            if (pi != null)
-                                                rec.ConvertNSetMemberValue(kvp.Key, fieldConfig, ref fieldValue, Configuration.Culture);
-                                            else
-                                                throw new ChoMissingRecordFieldException("Missing '{0}' property in {1} type.".FormatString(kvp.Key, ChoType.GetTypeName(rec)));
-                                        }
+                                            rec.ConvertNSetMemberValue(name, fieldConfig, ref fieldValue, Configuration.Culture, config: Configuration);
                                     }
                                     catch { }
                                 }
@@ -552,51 +441,53 @@ namespace ChoETL
                 }
             }
 
-            rec = rootRec;
-            */
             return true;
         }
 
-        private string CleanFieldValue(ChoFileRecordFieldConfiguration config, Type fieldType, string fieldValue)
+        /// <summary>
+        /// Converts a document value to a member value. Simple values are returned as stored, so the member's
+        /// type converters see the raw value; complex members are deserialized with the configured serializer.
+        /// </summary>
+        private object ToFieldValue(JToken token, Type fieldType)
         {
-            if (fieldValue == null) return fieldValue;
+            if (token == null || token.Type == JTokenType.Null || token.Type == JTokenType.Undefined)
+                return null;
 
-            ChoFieldValueTrimOption fieldValueTrimOption = config.GetFieldValueTrimOptionForRead(fieldType, Configuration.FieldValueTrimOption);
+            if (fieldType == null || fieldType == typeof(object) || fieldType == typeof(ChoDynamicObject))
+                return ToDynamic(token);
 
-            switch (fieldValueTrimOption)
+            if (typeof(JToken).IsAssignableFrom(fieldType))
+                return token.ToObject(fieldType);
+
+            if (fieldType.IsSimple() && token is JValue)
+                return ((JValue)token).Value;
+
+            return token.ToObject(fieldType, Configuration.JsonSerializer);
+        }
+
+        internal static object ToDynamic(JToken token)
+        {
+            switch (token.Type)
             {
-                case ChoFieldValueTrimOption.Trim:
-                    fieldValue = fieldValue.Trim();
-                    break;
-                case ChoFieldValueTrimOption.TrimStart:
-                    fieldValue = fieldValue.TrimStart();
-                    break;
-                case ChoFieldValueTrimOption.TrimEnd:
-                    fieldValue = fieldValue.TrimEnd();
-                    break;
-            }
-
-            if (config.Size != null)
-            {
-                if (fieldValue.Length > config.Size.Value)
-                {
-                    if (!config.Truncate)
-                        throw new ChoParserException("Incorrect field value length found for '{0}' member [Expected: {1}, Actual: {2}].".FormatString(config.FieldName, config.Size.Value, fieldValue.Length));
-                    else
+                case JTokenType.Object:
+                    var obj = new ChoDynamicObject();
+                    var dict = (IDictionary<string, object>)obj;
+                    foreach (var prop in ((JObject)token).Properties())
                     {
-                        if (fieldValueTrimOption == ChoFieldValueTrimOption.TrimStart)
-                            fieldValue = fieldValue.Right(config.Size.Value);
-                        else
-                            fieldValue = fieldValue.Substring(0, config.Size.Value);
+                        var value = ToDynamic(prop.Value);
+                        if (value is ChoDynamicObject)
+                            ((ChoDynamicObject)value).DynamicObjectName = prop.Name;
+                        dict.Add(prop.Name, value);
                     }
-                }
+                    return obj;
+                case JTokenType.Array:
+                    return ((JArray)token).Select(ToDynamic).ToArray();
+                case JTokenType.Null:
+                case JTokenType.Undefined:
+                    return null;
+                default:
+                    return token is JValue ? ((JValue)token).Value : token.ToString();
             }
-            if (fieldValue.StartsWith(@"""") && fieldValue.EndsWith(@""""))
-            {
-                fieldValue = fieldValue.Substring(1, fieldValue.Length - 2);
-            }
-
-            return System.Net.WebUtility.HtmlDecode(fieldValue);
         }
 
         #region Event Raisers
@@ -626,58 +517,52 @@ namespace ChoETL
             }
         }
 
-        private bool? RaiseSkipUntil(Tuple<long, object> pair)
+        private bool? RaiseSkipUntil(Tuple<long, JObject> pair)
         {
             if (Reader != null && Reader.HasSkipUntilSubscribed)
             {
                 long index = pair.Item1;
                 object state = pair.Item2;
-                bool? retValue = ChoFuncEx.RunWithIgnoreError<bool?>(() => Reader.RaiseSkipUntil(index, state));
-
-                return retValue;
+                return ChoFuncEx.RunWithIgnoreError<bool?>(() => Reader.RaiseSkipUntil(index, state));
             }
             else if (_callbackFileRead != null)
             {
                 long index = pair.Item1;
                 object state = pair.Item2;
-                bool? retValue = ChoFuncEx.RunWithIgnoreErrorNullableReturn<bool>(() => _callbackFileRead.SkipUntil(index, state));
-
-                return retValue;
+                return ChoFuncEx.RunWithIgnoreErrorNullableReturn<bool>(() => _callbackFileRead.SkipUntil(index, state));
             }
             return null;
         }
 
-        private bool? RaiseDoWhile(Tuple<long, object> pair)
+        private bool? RaiseDoWhile(Tuple<long, JObject> pair)
         {
             if (Reader != null && Reader.HasDoWhileSubscribed)
             {
                 long index = pair.Item1;
                 object state = pair.Item2;
-                bool? retValue = ChoFuncEx.RunWithIgnoreError<bool?>(() => Reader.RaiseDoWhile(index, state));
-
-                return retValue;
+                return ChoFuncEx.RunWithIgnoreError<bool?>(() => Reader.RaiseDoWhile(index, state));
             }
             else if (_callbackFileRead != null)
             {
                 long index = pair.Item1;
                 object state = pair.Item2;
-                bool? retValue = ChoFuncEx.RunWithIgnoreErrorNullableReturn<bool>(() => _callbackFileRead.DoWhile(index, state));
-
-                return retValue;
+                return ChoFuncEx.RunWithIgnoreErrorNullableReturn<bool>(() => _callbackFileRead.DoWhile(index, state));
             }
             return null;
         }
 
-        private bool RaiseBeforeRecordLoad(object target, ref Tuple<long, object> pair)
+        private bool RaiseBeforeRecordLoad(object target, ref Tuple<long, JObject> pair, ref bool isHandled)
         {
             if (Reader != null && Reader.HasBeforeRecordLoadSubscribed)
             {
                 long index = pair.Item1;
                 object state = pair.Item2;
-                bool retValue = ChoFuncEx.RunWithIgnoreError(() => Reader.RaiseBeforeRecordLoad(target, index, ref state), true);
+                bool isHandled1 = false;
+                bool retValue = ChoFuncEx.RunWithIgnoreError(() => Reader.RaiseBeforeRecordLoad(target, index, ref state, ref isHandled1), true);
+                isHandled = isHandled1;
 
                 if (retValue)
-                    pair = new Tuple<long, object>(index, state as IDictionary<string, object>);
+                    pair = new Tuple<long, JObject>(index, state as JObject);
 
                 return retValue;
             }
@@ -688,14 +573,14 @@ namespace ChoETL
                 bool retValue = ChoFuncEx.RunWithIgnoreError(() => _callbackRecordRead.BeforeRecordLoad(target, index, ref state), true);
 
                 if (retValue)
-                    pair = new Tuple<long, object>(index, state as IDictionary<string, object>);
+                    pair = new Tuple<long, JObject>(index, state as JObject);
 
                 return retValue;
             }
             return true;
         }
 
-        private bool RaiseAfterRecordLoad(object target, Tuple<long, object> pair, ref bool skip)
+        private bool RaiseAfterRecordLoad(object target, Tuple<long, JObject> pair, ref bool skip)
         {
             bool ret = true;
             bool sp = false;
@@ -712,7 +597,7 @@ namespace ChoETL
             return ret;
         }
 
-        private bool RaiseRecordLoadError(object target, Tuple<long, object> pair, Exception ex)
+        private bool RaiseRecordLoadError(object target, Tuple<long, JObject> pair, Exception ex)
         {
             if (Reader != null && Reader.HasRecordLoadErrorSubscribed)
             {
@@ -802,8 +687,6 @@ namespace ChoETL
             return retValue;
         }
 
-        #endregion Event Raisers
-
         private bool RaiseRecordFieldDeserialize(object target, long index, string propName, ref object value)
         {
             if (Reader is IChoSerializableReader && ((IChoSerializableReader)Reader).HasRecordFieldDeserializeSubcribed)
@@ -837,5 +720,7 @@ namespace ChoETL
             }
             return false;
         }
+
+        #endregion Event Raisers
     }
 }
