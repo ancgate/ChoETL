@@ -171,8 +171,7 @@ namespace ChoETL
             {
                 if (_streamReader != null)
                     _streamReader.Value.Dispose();
-                if (_parquetReader != null)
-                    _parquetReader.Dispose();
+                ChoParquetNetAdapter.Dispose(_parquetReader);
             }
 
             if (!ChoETLFrxBootstrap.IsSandboxEnvironment)
@@ -215,7 +214,7 @@ namespace ChoETL
                 && sr.BaseStream.CanSeek)
             {
                 ChoETLFramework.WriteLog(TraceSwitch.TraceInfo, "INT96 columns found; reading them as DateTime (TreatBigIntegersAsDates = true).");
-                r.Dispose();
+                ChoParquetNetAdapter.Dispose(r);
                 Configuration.ParquetOptions.TreatBigIntegersAsDates = true;
                 sr.BaseStream.Seek(0, SeekOrigin.Begin);
                 r = ChoAsyncHelper.RunSync<ParquetReader>(() => ParquetReader.CreateAsync(sr.BaseStream, Configuration.ParquetOptions, leaveStreamOpen: Configuration.LeaveStreamOpen));
@@ -938,14 +937,19 @@ namespace ChoETL
 
     public class ChoRowGroupEventArgs : EventArgs
     {
-        public ChoRowGroupEventArgs(int index, List<Parquet.Data.DataColumn[]> records)
+        public ChoRowGroupEventArgs(int index, List<ChoParquetDataColumn[]> records)
         {
             RowGroupIndex = index;
             Records = records;
         }
 
+        /// <summary>Set to true to skip the row group: in BeforeRowGroupLoad it is not read, in AfterRowGroupLoaded its records are not returned.</summary>
         public bool Skip { get; set; }
-        public List<Parquet.Data.DataColumn[]> Records { get; }
+        /// <summary>
+        /// The columns of the row group (one array entry per column); null in BeforeRowGroupLoad.
+        /// Used to be <c>List&lt;Parquet.Data.DataColumn[]&gt;</c>, a type Parquet.Net 5+ no longer has (#332).
+        /// </summary>
+        public List<ChoParquetDataColumn[]> Records { get; }
         public int RowGroupIndex { get; }
     }
 }
