@@ -1,42 +1,42 @@
-﻿using Newtonsoft.Json;
+﻿using Microsoft.Data.SqlClient;
+using Newtonsoft.Json;
 using Newtonsoft.Json.Bson;
 using System;
 using System.Collections;
 using System.Collections.Generic;
-using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Data;
-using System.Data.SqlClient;
 using System.Diagnostics;
-using System.Dynamic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Linq.Expressions;
-using System.Text;
-using System.Threading.Tasks;
 
 namespace ChoETL
 {
+    /// <summary>
+    /// Reads records from BSON: a sequence of documents, one record per document.
+    /// </summary>
     public class ChoBSONReader<T> : ChoReader, IDisposable, IEnumerable<T>, IChoSerializableReader
-    //where T : class
     {
-        private Lazy<StreamReader> _sr;
-        private BsonDataReader _bsonReader;
+        private Lazy<Stream> _stream;
+        private JsonReader _bsonReader;
         private bool _closeStreamOnDispose = false;
         private Lazy<IEnumerator<T>> _enumerator = null;
         private CultureInfo _prevCultureInfo = null;
-        private bool _clearFields = false;
         public TraceSwitch TraceSwitch = ChoETLFramework.TraceSwitch;
         public event EventHandler<ChoRowsLoadedEventArgs> RowsLoaded;
         public event EventHandler<ChoEventArgs<IDictionary<string, Type>>> MembersDiscovered;
-        public event EventHandler<ChoRecordFieldTypeAssessmentEventArgs> RecordFieldTypeAssessment;
-        private bool _isDisposed = false;
 
         public ChoBSONRecordConfiguration Configuration
         {
             get;
             private set;
+        }
+
+        public override dynamic Context
+        {
+            get { return Configuration.Context; }
         }
 
         public ChoBSONReader(ChoBSONRecordConfiguration configuration = null)
@@ -50,11 +50,20 @@ namespace ChoETL
             ChoGuard.ArgumentNotNullOrEmpty(filePath, "FilePath");
 
             Configuration = configuration;
-
             Init();
 
-            _sr = new Lazy<StreamReader>(() => new StreamReader(ChoPath.GetFullPath(filePath), Configuration.GetEncoding(filePath), false, Configuration.BufferSize));
+            _stream = new Lazy<Stream>(() => OpenFile(filePath));
             _closeStreamOnDispose = true;
+        }
+
+        public ChoBSONReader(Stream inStream, ChoBSONRecordConfiguration configuration = null)
+        {
+            ChoGuard.ArgumentNotNull(inStream, "Stream");
+
+            Configuration = configuration;
+            Init();
+
+            _stream = new Lazy<Stream>(() => inStream);
         }
 
         public ChoBSONReader(BsonDataReader bsonReader, ChoBSONRecordConfiguration configuration = null)
@@ -67,52 +76,14 @@ namespace ChoETL
             _bsonReader = bsonReader;
         }
 
-        public ChoBSONReader(Stream inStream, ChoBSONRecordConfiguration configuration = null)
-        {
-            ChoGuard.ArgumentNotNull(inStream, "Stream");
-
-            Configuration = configuration;
-            Init();
-
-            if (inStream is MemoryStream)
-                _sr = new Lazy<StreamReader>(() => new StreamReader(inStream));
-            else
-                _sr = new Lazy<StreamReader>(() => new StreamReader(inStream, Configuration.GetEncoding(inStream), false, Configuration.BufferSize));
-            //_closeStreamOnDispose = true;
-        }
-
         public ChoBSONReader<T> Load(string filePath)
         {
             ChoGuard.ArgumentNotNullOrEmpty(filePath, "FilePath");
 
             Close();
             Init();
-            _sr = new Lazy<StreamReader>(() => new StreamReader(ChoPath.GetFullPath(filePath), Configuration.GetEncoding(filePath), false, Configuration.BufferSize));
+            _stream = new Lazy<Stream>(() => OpenFile(filePath));
             _closeStreamOnDispose = true;
-
-            return this;
-        }
-
-        public ChoBSONReader<T> Load(StreamReader sr)
-        {
-            ChoGuard.ArgumentNotNull(sr, "StreamReader");
-
-            Close();
-            Init();
-            _sr = new Lazy<StreamReader>(() => sr);
-            _closeStreamOnDispose = false;
-
-            return this;
-        }
-
-        public ChoBSONReader<T> Load(BsonDataReader bsonReader)
-        {
-            ChoGuard.ArgumentNotNull(bsonReader, "bsonReader");
-
-            Close();
-            Init();
-            _bsonReader = bsonReader;
-            _closeStreamOnDispose = false;
 
             return this;
         }
@@ -123,13 +94,36 @@ namespace ChoETL
 
             Close();
             Init();
-            if (inStream is MemoryStream)
-                _sr = new Lazy<StreamReader>(() => new StreamReader(inStream));
-            else
-                _sr = new Lazy<StreamReader>(() => new StreamReader(inStream, Configuration.GetEncoding(inStream), false, Configuration.BufferSize));
-            _closeStreamOnDispose = true;
+            _stream = new Lazy<Stream>(() => inStream);
+            _closeStreamOnDispose = false;
 
             return this;
+        }
+
+        public ChoBSONReader<T> Load(BsonDataReader bsonReader)
+        {
+            ChoGuard.ArgumentNotNull(bsonReader, "BsonReader");
+
+            Close();
+            Init();
+            _bsonReader = bsonReader;
+            _closeStreamOnDispose = false;
+
+            return this;
+        }
+
+        public static ChoBSONReader<T> LoadBytes(byte[] bson, ChoBSONRecordConfiguration configuration = null)
+        {
+            ChoGuard.ArgumentNotNull(bson, "BSON");
+
+            var r = new ChoBSONReader<T>(new MemoryStream(bson, false), configuration);
+            r._closeStreamOnDispose = true;
+            return r;
+        }
+
+        private Stream OpenFile(string filePath)
+        {
+            return new FileStream(ChoPath.GetFullPath(filePath), FileMode.Open, FileAccess.Read, FileShare.Read, Configuration.BufferSize);
         }
 
         public void Close()
@@ -139,6 +133,7 @@ namespace ChoETL
 
         public T Read()
         {
+            CheckDisposed();
             if (_enumerator.Value.MoveNext())
                 return _enumerator.Value.Current;
             else
@@ -158,13 +153,13 @@ namespace ChoETL
             _isDisposed = true;
             if (_closeStreamOnDispose)
             {
-                if (_sr != null)
-                    _sr.Value.Dispose();
                 if (_bsonReader != null)
                     _bsonReader.Close();
+                if (_stream != null && _stream.IsValueCreated)
+                    _stream.Value.Dispose();
             }
 
-            if (!ChoETLFrxBootstrap.IsSandboxEnvironment)
+            if (!ChoETLFrxBootstrap.IsSandboxEnvironment && _prevCultureInfo != null)
                 System.Threading.Thread.CurrentThread.CurrentCulture = _prevCultureInfo;
 
             _closeStreamOnDispose = false;
@@ -175,14 +170,18 @@ namespace ChoETL
 
         private void Init()
         {
+            _isDisposed = false;
+            _bsonReader = null;
+            _stream = null;
             _enumerator = new Lazy<IEnumerator<T>>(() => GetEnumerator());
 
             var recordType = typeof(T).GetUnderlyingType();
             if (Configuration == null)
                 Configuration = new ChoBSONRecordConfiguration(recordType);
             else
-                Configuration.RecordType = recordType;
-            Configuration.IsDynamicObject = Configuration.RecordType.IsDynamicType();
+                Configuration.RecordTypeInternal = recordType;
+
+            Configuration.IsDynamicObjectInternal = Configuration.RecordTypeInternal.IsDynamicType();
 
             if (!ChoETLFrxBootstrap.IsSandboxEnvironment)
             {
@@ -191,24 +190,41 @@ namespace ChoETL
             }
         }
 
-        private BsonDataReader Create(StreamReader sr)
+        private JsonReader CreateReader()
         {
-            return new BsonDataReader(sr.BaseStream);
+            if (_bsonReader == null && _stream != null)
+                _bsonReader = new BsonDataReader(_stream.Value) { CloseInput = _closeStreamOnDispose };
+
+            var bsonReader = _bsonReader as BsonDataReader;
+            //Options can only be applied before the first document is read.
+            if (bsonReader != null && bsonReader.TokenType == JsonToken.None)
+            {
+                if (Configuration.SupportMultipleContent)
+                    bsonReader.SupportMultipleContent = true;
+                if (Configuration.ReadRootValueAsArray)
+                    bsonReader.ReadRootValueAsArray = true;
+                if (Configuration.DateTimeKindHandling != null)
+                    bsonReader.DateTimeKindHandling = Configuration.DateTimeKindHandling.Value;
+            }
+
+            return _bsonReader;
         }
 
         public IEnumerator<T> GetEnumerator()
         {
-            ChoBSONRecordReader rr = new ChoBSONRecordReader(typeof(T), Configuration);
-            if (_sr != null)
-                _bsonReader = Create(_sr.Value);
+            CheckDisposed();
 
+            ChoBSONRecordReader rr = new ChoBSONRecordReader(typeof(T), Configuration);
             rr.Reader = this;
             rr.TraceSwitch = TraceSwitch;
             rr.RowsLoaded += NotifyRowsLoaded;
             rr.MembersDiscovered += MembersDiscovered;
-            rr.RecordFieldTypeAssessment += RecordFieldTypeAssessment;
-            var e = rr.AsEnumerable<T>(_bsonReader).GetEnumerator();
-            return ChoEnumeratorWrapper.BuildEnumerable<T>(() => e.MoveNext(), () => (T)ChoConvert.ChangeType<ChoRecordFieldAttribute>(e.Current, typeof(T)), () => Dispose()).GetEnumerator();
+            var e = rr.AsEnumerable(CreateReader()).GetEnumerator();
+            return ChoEnumeratorWrapper.BuildEnumerable<T>(() =>
+            {
+                ++_recordNumber;
+                return e.MoveNext();
+            }, () => (T)ChoConvert.ChangeType<ChoRecordFieldAttribute>(e.Current, typeof(T)), () => Dispose()).GetEnumerator();
         }
 
         IEnumerator IEnumerable.GetEnumerator()
@@ -216,36 +232,53 @@ namespace ChoETL
             return GetEnumerator();
         }
 
-        public IDataReader AsDataReader()
+        public IDataReader AsDataReader(Action<IDictionary<string, object>> selector = null)
         {
-            return AsDataReader(null);
+            return AsDataReader(null, selector);
         }
 
-        private IDataReader AsDataReader(Action<IDictionary<string, Type>> membersDiscovered)
+        private IDataReader AsDataReader(Action<IDictionary<string, Type>> membersDiscovered, Action<IDictionary<string, object>> selector = null)
         {
-            this.MembersDiscovered += membersDiscovered != null ? (o, e) => membersDiscovered(e.Value) : MembersDiscovered;
+            CheckDisposed();
+            if (membersDiscovered != null)
+                this.MembersDiscovered += (o, e) => membersDiscovered(e.Value);
+
             return this.Select(s =>
             {
+                IDictionary<string, object> dict = null;
                 if (s is IDictionary<string, object>)
-                    return ((IDictionary<string, object>)s).Flatten(Configuration.NestedColumnSeparator, Configuration.ArrayIndexSeparator, Configuration.IgnoreDictionaryFieldPrefix).ToDictionary() as object;
+                    dict = ((IDictionary<string, object>)s).Flatten(Configuration.NestedKeySeparator == null ? ChoETLSettings.NestedKeySeparator : Configuration.NestedKeySeparator,
+                        Configuration.ArrayIndexSeparator, Configuration.ArrayEndIndexSeparator, Configuration.IgnoreDictionaryFieldPrefix, Configuration.ArrayValueNamePrefix,
+                        Configuration.IgnoreRootDictionaryFieldPrefix).ToDictionary(valueNamePrefix: Configuration.ArrayValueNamePrefix);
                 else
-                    return s;
+                    dict = s.ToDictionary(valueNamePrefix: Configuration.ArrayValueNamePrefix).Flatten(Configuration.NestedKeySeparator == null ? ChoETLSettings.NestedKeySeparator : Configuration.NestedKeySeparator,
+                        Configuration.ArrayIndexSeparator, Configuration.ArrayEndIndexSeparator, Configuration.IgnoreDictionaryFieldPrefix, Configuration.ArrayValueNamePrefix,
+                        Configuration.IgnoreRootDictionaryFieldPrefix).ToDictionary(valueNamePrefix: Configuration.ArrayValueNamePrefix);
+
+                selector?.Invoke(dict);
+
+                return dict as object;
             }).AsDataReader();
         }
 
-        public DataTable AsDataTable(string tableName = null)
+        public DataTable AsDataTable(Action<IDictionary<string, object>> selector)
+        {
+            return AsDataTable(null, selector);
+        }
+
+        public DataTable AsDataTable(string tableName = null, Action<IDictionary<string, object>> selector = null)
         {
             DataTable dt = tableName.IsNullOrWhiteSpace() ? new DataTable() : new DataTable(tableName);
             dt.Locale = Configuration.Culture;
-            dt.Load(AsDataReader());
+            dt.Load(AsDataReader(selector));
             return dt;
         }
 
-        public void Fill(DataTable dt)
+        public void Fill(DataTable dt, Action<IDictionary<string, object>> selector = null)
         {
             if (dt == null)
                 throw new ArgumentException("Missing datatable.");
-            dt.Load(AsDataReader());
+            dt.Load(AsDataReader(selector));
         }
 
         private void NotifyRowsLoaded(object sender, ChoRowsLoadedEventArgs e)
@@ -274,7 +307,6 @@ namespace ChoETL
                 T rec = default(T);
                 while ((rec = Read()) != null)
                 {
-
                 }
                 return IsValid;
             }
@@ -306,9 +338,7 @@ namespace ChoETL
                 {
                     columnMappings = new Dictionary<string, string>();
                     foreach (var key in d.Keys)
-                    {
                         columnMappings.Add(key, key);
-                    }
                 }
             }).Bcp(connectionString, tableName, batchSize, notifyAfter, timeoutInSeconds,
                 rowsCopied, columnMappings, copyOptions);
@@ -331,19 +361,35 @@ namespace ChoETL
                 {
                     columnMappings = new Dictionary<string, string>();
                     foreach (var key in d.Keys)
-                    {
                         columnMappings.Add(key, key);
-                    }
                 }
             }).Bcp(connection, tableName, batchSize, notifyAfter, timeoutInSeconds,
-                rowsCopied, columnMappings, copyOptions);
+                rowsCopied, columnMappings, copyOptions, transaction);
         }
 
         #region Fluent API
 
-        public ChoBSONReader<T> AvroSerializerSettings(Action<JsonSerializerSettings> action)
+        public ChoBSONReader<T> JsonSerializationSettings(Action<JsonSerializerSettings> settings)
         {
-            action?.Invoke(Configuration.JsonSerializerSettings);
+            settings?.Invoke(Configuration.JsonSerializerSettings);
+            return this;
+        }
+
+        public ChoBSONReader<T> DateTimeKindHandling(DateTimeKind kind)
+        {
+            Configuration.DateTimeKindHandling = kind;
+            return this;
+        }
+
+        public ChoBSONReader<T> SupportMultipleContent(bool flag = true)
+        {
+            Configuration.SupportMultipleContent = flag;
+            return this;
+        }
+
+        public ChoBSONReader<T> ReadRootValueAsArray(bool flag = true)
+        {
+            Configuration.ReadRootValueAsArray = flag;
             return this;
         }
 
@@ -353,8 +399,15 @@ namespace ChoETL
             return this;
         }
 
+        public ChoBSONReader<T> IgnoreFieldValueMode(ChoIgnoreFieldValueMode mode)
+        {
+            Configuration.IgnoreFieldValueMode = mode;
+            return this;
+        }
+
         public ChoBSONReader<T> TypeConverterFormatSpec(Action<ChoTypeConverterFormatSpec> spec)
         {
+            Configuration.CreateTypeConverterSpecsIfNull();
             spec?.Invoke(Configuration.TypeConverterFormatSpec);
             return this;
         }
@@ -365,95 +418,50 @@ namespace ChoETL
             return this;
         }
 
+        public ChoBSONReader<T> ColumnCountStrict()
+        {
+            Configuration.ColumnCountStrict = true;
+            return this;
+        }
+
         public ChoBSONReader<T> ClearFields()
         {
             Configuration.ClearFields();
-            _clearFields = true;
             return this;
+        }
+
+        private void EnsureFieldsMapped()
+        {
+            if (Configuration.BSONRecordFieldConfigurations.Count == 0)
+                Configuration.MapRecordFields(Configuration.RecordTypeInternal);
         }
 
         public ChoBSONReader<T> IgnoreField<TField>(Expression<Func<T, TField>> field)
         {
-            Configuration.IgnoreField(field);
+            EnsureFieldsMapped();
+            Configuration.IgnoreField(ChoBSONRecordConfiguration.GetTopLevelMemberName(field));
             return this;
         }
 
         public ChoBSONReader<T> IgnoreField(string fieldName)
         {
-            if (!fieldName.IsNullOrWhiteSpace())
-            {
-                string fnTrim = null;
-                if (!_clearFields)
-                {
-                    ClearFields();
-                    Configuration.MapRecordFields(Configuration.RecordType);
-                }
-                fnTrim = fieldName.NTrim();
-                if (Configuration.BSONRecordFieldConfigurations.Any(o => o.Name == fnTrim))
-                    Configuration.BSONRecordFieldConfigurations.Remove(Configuration.BSONRecordFieldConfigurations.Where(o => o.Name == fnTrim).First());
-                else
-                    Configuration.IgnoredFields.Add(fieldName);
-            }
-
+            EnsureFieldsMapped();
+            Configuration.IgnoreField(fieldName);
             return this;
         }
 
-        public ChoBSONReader<T> WithFields<TField>(params Expression<Func<T, TField>>[] fields)
+        /// <summary>
+        /// Reads only the named fields.
+        /// </summary>
+        public ChoBSONReader<T> WithFields(params string[] fieldNames)
         {
-            if (fields != null)
-            {
-                foreach (var field in fields)
-                    return WithField(field, (string)null);
-            }
-            return this;
-        }
+            if (fieldNames.IsNullOrEmpty())
+                return this;
 
-        public ChoBSONReader<T> WithFields(params string[] fieldsNames)
-        {
-            string fnTrim = null;
-            if (!fieldsNames.IsNullOrEmpty())
-            {
-                PropertyDescriptor pd = null;
-                ChoBSONRecordFieldConfiguration fc = null;
-                foreach (string fn in fieldsNames)
-                {
-                    if (fn.IsNullOrEmpty())
-                        continue;
-                    if (!_clearFields)
-                    {
-                        ClearFields();
-                        Configuration.MapRecordFields(Configuration.RecordType);
-                        //Configuration.ColumnOrderStrict = true;
-                    }
+            Configuration.ClearFields();
+            foreach (string fn in fieldNames.Where(fn => !fn.IsNullOrWhiteSpace()))
+                Configuration.GetFieldConfiguration(fn);
 
-                    fnTrim = fn.NTrim();
-                    if (Configuration.BSONRecordFieldConfigurations.Any(o => o.Name == fnTrim))
-                    {
-                        fc = Configuration.BSONRecordFieldConfigurations.Where(o => o.Name == fnTrim).First();
-                        Configuration.BSONRecordFieldConfigurations.Remove(Configuration.BSONRecordFieldConfigurations.Where(o => o.Name == fnTrim).First());
-                    }
-                    else
-                        pd = ChoTypeDescriptor.GetProperty(typeof(T), fn);
-
-                    var nfc = new ChoBSONRecordFieldConfiguration(fnTrim) { FieldName = fn };
-                    nfc.PropertyDescriptor = fc != null ? fc.PropertyDescriptor : pd;
-                    nfc.DeclaringMember = fc != null ? fc.DeclaringMember : null;
-                    if (pd != null)
-                    {
-                        if (nfc.FieldType == null)
-                            nfc.FieldType = pd.PropertyType;
-                    }
-
-                    Configuration.BSONRecordFieldConfigurations.Add(nfc);
-                }
-            }
-
-            return this;
-        }
-
-        public ChoBSONReader<T> WithField<TField>(Expression<Func<T, TField>> field, Action<ChoBSONRecordFieldConfigurationMap> setup)
-        {
-            Configuration.Map(field, setup);
             return this;
         }
 
@@ -461,66 +469,48 @@ namespace ChoETL
         {
             if (!name.IsNullOrWhiteSpace())
             {
-                if (!_clearFields)
-                {
-                    ClearFields();
-                    Configuration.MapRecordFields(Configuration.RecordType);
-                }
-
+                EnsureFieldsMapped();
                 Configuration.Map(name, mapper);
             }
             return this;
         }
 
-        public ChoBSONReader<T> WithField<TField>(Expression<Func<T, TField>> field, string fieldName)
+        public ChoBSONReader<T> WithField(string name, Type fieldType = null, string fieldName = null,
+            Func<object, object> valueConverter = null, Func<object, object> customSerializer = null,
+            object defaultValue = null, object fallbackValue = null)
         {
-            if (field == null)
-                return this;
-
-            return WithField(field.GetMemberName(), (int?)null, fieldName: fieldName);
-        }
-
-        public ChoBSONReader<T> WithField(string name)
-        {
-            return WithField(name, null);
-        }
-
-        private ChoBSONReader<T> WithField(string name, int? position, Type fieldType = null, bool? quoteField = null,
-            ChoFieldValueTrimOption fieldValueTrimOption = ChoFieldValueTrimOption.Trim, string fieldName = null,
-            Func<object, object> valueConverter = null,
-            Func<dynamic, object> valueSelector = null, Func<string> headerSelector = null,
-            object defaultValue = null, object fallbackValue = null, string altFieldNames = null,
-            string fullyQualifiedMemberName = null, string formatText = null,
-            string nullValue = null, bool excelField = false, Type subRecordType = null)
-        {
-            if (!name.IsNullOrEmpty())
+            if (!name.IsNullOrWhiteSpace())
             {
-                if (!_clearFields)
-                {
-                    ClearFields();
-                    Configuration.MapRecordFields(Configuration.RecordType);
-                }
-
-                Configuration.WithField(name, position, fieldType, quoteField, fieldValueTrimOption, fieldName,
-                    valueConverter, valueSelector, headerSelector, defaultValue, fallbackValue, altFieldNames, fullyQualifiedMemberName, formatText,
-                    nullValue, typeof(T), subRecordType);
+                EnsureFieldsMapped();
+                Configuration.WithField(name, fieldType, fieldName, valueConverter: valueConverter, customSerializer: customSerializer,
+                    defaultValue: defaultValue, fallbackValue: fallbackValue, recordType: typeof(T));
             }
-
             return this;
+        }
+
+        public ChoBSONReader<T> WithField<TField>(Expression<Func<T, TField>> field, Action<ChoBSONRecordFieldConfigurationMap> mapper)
+        {
+            EnsureFieldsMapped();
+            Configuration.Map(field, mapper);
+            return this;
+        }
+
+        public ChoBSONReader<T> WithField<TField>(Expression<Func<T, TField>> field, string fieldName = null,
+            Func<object, object> valueConverter = null, Func<object, object> customSerializer = null,
+            object defaultValue = null, object fallbackValue = null)
+        {
+            return WithField(ChoBSONRecordConfiguration.GetTopLevelMemberName(field), null, fieldName, valueConverter, customSerializer, defaultValue, fallbackValue);
         }
 
         public ChoBSONReader<T> Configure(Action<ChoBSONRecordConfiguration> action)
         {
-            if (action != null)
-                action(Configuration);
-
+            action?.Invoke(Configuration);
             return this;
         }
+
         public ChoBSONReader<T> Setup(Action<ChoBSONReader<T>> action)
         {
-            if (action != null)
-                action(this);
-
+            action?.Invoke(this);
             return this;
         }
 
@@ -536,44 +526,72 @@ namespace ChoETL
         }
     }
 
-    public static class ChoBSONReader
+    /// <summary>
+    /// Reads BSON documents as dynamic records.
+    /// </summary>
+    public class ChoBSONReader : ChoBSONReader<dynamic>
     {
-        public static IEnumerable<T> Deserialize<T>(string filePath, TraceSwitch traceSwitch = null)
-        //where T : class, new()
+        public ChoBSONReader(ChoBSONRecordConfiguration configuration = null)
+            : base(configuration)
         {
-            var configuration = new ChoBSONRecordConfiguration();
-            return Deserialize<T>(filePath, configuration, traceSwitch);
+        }
+
+        public ChoBSONReader(string filePath, ChoBSONRecordConfiguration configuration = null)
+            : base(filePath, configuration)
+        {
+        }
+
+        public ChoBSONReader(Stream inStream, ChoBSONRecordConfiguration configuration = null)
+            : base(inStream, configuration)
+        {
+        }
+
+        public ChoBSONReader(BsonDataReader bsonReader, ChoBSONRecordConfiguration configuration = null)
+            : base(bsonReader, configuration)
+        {
+        }
+
+        public static IEnumerable<dynamic> Deserialize(string filePath, ChoBSONRecordConfiguration configuration = null, TraceSwitch traceSwitch = null)
+        {
+            return new ChoBSONReader(filePath, configuration) { TraceSwitch = traceSwitch == null ? ChoETLFramework.TraceSwitch : traceSwitch };
         }
 
         public static IEnumerable<T> Deserialize<T>(string filePath, ChoBSONRecordConfiguration configuration = null, TraceSwitch traceSwitch = null)
-        //where T : class, new()
         {
-            if (configuration == null)
-                configuration = new ChoBSONRecordConfiguration(typeof(T));
-
-            if (configuration != null)
-            {
-            }
             return new ChoBSONReader<T>(filePath, configuration) { TraceSwitch = traceSwitch == null ? ChoETLFramework.TraceSwitch : traceSwitch };
         }
 
-        public static IEnumerable<T> Deserialize<T>(Stream inStream, TraceSwitch traceSwitch = null)
-        //where T : class, new()
+        public static IEnumerable<dynamic> Deserialize(Stream inStream, ChoBSONRecordConfiguration configuration = null, TraceSwitch traceSwitch = null)
         {
-            var configuration = new ChoBSONRecordConfiguration();
-            return Deserialize<T>(inStream, configuration, traceSwitch);
+            return new ChoBSONReader(inStream, configuration) { TraceSwitch = traceSwitch == null ? ChoETLFramework.TraceSwitch : traceSwitch };
         }
 
         public static IEnumerable<T> Deserialize<T>(Stream inStream, ChoBSONRecordConfiguration configuration = null, TraceSwitch traceSwitch = null)
-        //where T : class, new()
         {
-            if (configuration == null)
-                configuration = new ChoBSONRecordConfiguration(typeof(T));
-
-            if (configuration != null)
-            {
-            }
             return new ChoBSONReader<T>(inStream, configuration) { TraceSwitch = traceSwitch == null ? ChoETLFramework.TraceSwitch : traceSwitch };
+        }
+
+        public static IEnumerable<dynamic> Deserialize(byte[] bson, ChoBSONRecordConfiguration configuration = null, TraceSwitch traceSwitch = null)
+        {
+            var r = LoadBytes(bson, configuration);
+            r.TraceSwitch = traceSwitch == null ? ChoETLFramework.TraceSwitch : traceSwitch;
+            return r;
+        }
+
+        public static IEnumerable<T> Deserialize<T>(byte[] bson, ChoBSONRecordConfiguration configuration = null, TraceSwitch traceSwitch = null)
+        {
+            var r = ChoBSONReader<T>.LoadBytes(bson, configuration);
+            r.TraceSwitch = traceSwitch == null ? ChoETLFramework.TraceSwitch : traceSwitch;
+            return r;
+        }
+
+        ~ChoBSONReader()
+        {
+            try
+            {
+                Dispose(true);
+            }
+            catch { }
         }
     }
 }

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.ComponentModel.DataAnnotations;
 
 namespace ChoETL
@@ -22,12 +22,6 @@ namespace ChoETL
         {
             if (!name.IsNullOrWhiteSpace())
                 _config.FieldName = name;
-            return this;
-        }
-
-        public ChoBSONRecordFieldConfigurationMap Size(int? value)
-        {
-            _config.Size = value;
             return this;
         }
 
@@ -79,6 +73,12 @@ namespace ChoETL
             return this;
         }
 
+        public ChoBSONRecordFieldConfigurationMap ValueConverterBack(Func<object, object> value)
+        {
+            _config.ValueConverterBack = value;
+            return this;
+        }
+
         public ChoBSONRecordFieldConfigurationMap ValueSelector(Func<dynamic, object> value)
         {
             _config.ValueSelector = value;
@@ -88,12 +88,6 @@ namespace ChoETL
         public ChoBSONRecordFieldConfigurationMap CustomSerializer(Func<object, object> value)
         {
             _config.CustomSerializer = value;
-            return this;
-        }
-
-        public ChoBSONRecordFieldConfigurationMap ItemConverter(Func<object, object> value)
-        {
-            _config.ItemConverter = value;
             return this;
         }
 
