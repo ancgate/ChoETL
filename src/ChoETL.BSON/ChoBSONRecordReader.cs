@@ -36,7 +36,6 @@ namespace ChoETL
             _callbackFileRead = ChoMetadataObjectCache.CreateMetadataObject<IChoNotifyFileRead>(recordType);
             _callbackRecordRead = ChoMetadataObjectCache.CreateMetadataObject<IChoNotifyRecordRead>(recordType);
             _callbackRecordSeriablizable = ChoMetadataObjectCache.CreateMetadataObject<IChoRecordFieldSerializable>(recordType);
-            System.Threading.Thread.CurrentThread.CurrentCulture = Configuration.Culture;
         }
 
         public override IEnumerable<object> AsEnumerable(object source, Func<object, bool?> filterFunc = null)
@@ -232,6 +231,7 @@ namespace ChoETL
 
         private struct FieldToken
         {
+            public string Key;
             public ChoBSONRecordFieldConfiguration Config;
             public JToken Token;
             public bool Found;
@@ -242,11 +242,14 @@ namespace ChoETL
             if (Configuration.IsDynamicObjectInternal && Configuration.AreFieldsAutoDiscovered)
             {
                 //Fields were discovered from the data: every document contributes its own keys.
+                //Records keep the exact key, which may differ from the field name (field names are trimmed).
                 foreach (var prop in node.Properties())
                 {
+                    if (Configuration.IgnoredFields.Contains(prop.Name))
+                        continue;
+
                     var fc = Configuration.GetFieldConfigurationForKey(prop.Name);
-                    if (fc != null)
-                        yield return new FieldToken { Config = fc, Token = prop.Value, Found = true };
+                    yield return new FieldToken { Key = prop.Name, Config = fc, Token = prop.Value, Found = true };
                 }
             }
             else
@@ -260,7 +263,7 @@ namespace ChoETL
                     bool found = node.TryGetValue(fc.FieldName, out token)
                         || node.TryGetValue(fc.FieldName, StringComparison.OrdinalIgnoreCase, out token);
 
-                    yield return new FieldToken { Config = fc, Token = token, Found = found };
+                    yield return new FieldToken { Key = fc.Name, Config = fc, Token = token, Found = found };
                 }
             }
         }
@@ -276,12 +279,24 @@ namespace ChoETL
             foreach (var field in GetFieldTokens(node).ToArray())
             {
                 fieldConfig = field.Config;
-                string name = fieldConfig.Name;
+                string name = field.Key;
                 fieldValue = null;
                 pi = null;
 
+                //A key that can't have a field of its own (an empty name, or one that equals another key once
+                //trimmed) is copied as it is, rather than lost.
+                if (fieldConfig == null)
+                {
+                    ((IDictionary<string, object>)rec)[name] = ToDynamic(field.Token);
+                    continue;
+                }
+
                 if (!Configuration.IsDynamicObjectInternal && Configuration.PIDictInternal != null)
                     Configuration.PIDictInternal.TryGetValue(name, out pi);
+
+                //Computed (get-only) members are written, but there is nothing to set when reading them back.
+                if (pi != null && !pi.CanWrite)
+                    continue;
 
                 if (!field.Found)
                 {
@@ -310,7 +325,11 @@ namespace ChoETL
                     else if (fieldConfig.PropCustomSerializer != null)
                         fieldValue = ChoCustomSerializer.Deserialize(fieldValue, fieldConfig.FieldType, fieldConfig.PropCustomSerializer, fieldConfig.PropCustomSerializerParams, Configuration.Culture, fieldConfig.Name);
                     else if (fieldValue is JToken)
-                        fieldValue = ToFieldValue((JToken)fieldValue, Configuration.IsDynamicObjectInternal ? fieldConfig.FieldType : pi.PropertyType);
+                    {
+                        Type fieldType = Configuration.IsDynamicObjectInternal ? fieldConfig.FieldType : pi.PropertyType;
+                        //A configured converter turns the stored value into the member value, so it gets the value as stored.
+                        fieldValue = HasConverters(fieldConfig, fieldType) ? ToDynamic((JToken)fieldValue) : ToFieldValue((JToken)fieldValue, fieldType);
+                    }
 
                     if (fieldConfig.IgnoreFieldValueMode == null)
                     {
@@ -338,10 +357,6 @@ namespace ChoETL
                     }
                     else
                     {
-                        //Computed (get-only) members are written, but there is nothing to set when reading them back.
-                        if (!pi.CanWrite)
-                            continue;
-
                         rec.ConvertNSetMemberValue(name, fieldConfig, ref fieldValue, Configuration.Culture, config: Configuration);
 
                         if ((Configuration.ObjectValidationMode & ChoObjectValidationMode.MemberLevel) == ChoObjectValidationMode.MemberLevel)
@@ -442,6 +457,11 @@ namespace ChoETL
             }
 
             return true;
+        }
+
+        private bool HasConverters(ChoBSONRecordFieldConfiguration fc, Type fieldType)
+        {
+            return Configuration.ValueConverter != null || fc.HasFieldConverters || Configuration.HasTypeConverters(fieldType);
         }
 
         /// <summary>

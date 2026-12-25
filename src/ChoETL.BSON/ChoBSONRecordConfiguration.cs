@@ -169,6 +169,14 @@ namespace ChoETL
             return _typeConverterFormatSpec;
         }
 
+        /// <summary>
+        /// True when converters are registered for the type (on this configuration, globally or by attribute).
+        /// </summary>
+        internal bool HasTypeConverters(Type type, object value = null)
+        {
+            return type != null && type != typeof(object) && !GetConvertersForTypePrivate(type, value).IsNullOrEmpty();
+        }
+
         internal void ResetStatesInternal()
         {
             ResetStates();

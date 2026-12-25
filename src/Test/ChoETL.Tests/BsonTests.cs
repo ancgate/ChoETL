@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.ComponentModel.DataAnnotations;
 using System.Dynamic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -429,6 +431,247 @@ namespace ChoETL.Tests
             var truncated = bson.Take(bson.Length - 5).ToArray();
 
             Assert.That(() => ChoBSONReader.Deserialize<Order>(truncated).ToList(), Throws.InstanceOf<JsonReaderException>());
+        }
+            // ---------- Review follow-ups ----------
+
+        [Test]
+        public void Dynamic_KeysAreKeptExactly()
+        {
+            //Keys that differ only by surrounding spaces, an empty key and one with a trailing space.
+            var record = new Dictionary<string, object> { ["Id"] = 1, [" Id "] = 2, [""] = 3, ["a "] = 4 };
+            var bson = ChoBSONWriter.SerializeAll(new[] { record });
+
+            var doc = ReadRawDocuments(bson).Single();
+            Assert.That(doc.Properties().Select(p => p.Name), Is.EqualTo(new[] { "Id", " Id ", "", "a " }));
+
+            var back = ChoBSONReader.Deserialize(bson).Cast<IDictionary<string, object>>().Single();
+            Assert.That(back.Keys, Is.EqualTo(new[] { "Id", " Id ", "", "a " }));
+            Assert.That(back.Values, Is.EqualTo(new object[] { 1L, 2L, 3L, 4L }));
+        }
+
+        [Test]
+        public void Dynamic_RecordsReadBack_WriteTheSameDocuments()
+        {
+            var source = new[]
+            {
+                JObject.Parse(@"{ ""_id"": 1, ""address"": { ""city"": ""Paris"", ""geo"": { ""lat"": 48.85 } }, ""tags"": [""a"", { ""k"": 1 }, [2, 3]], ""none"": null }"),
+                JObject.Parse(@"{ ""_id"": 2, ""other"": true }"),
+            };
+            var bson = WriteRawDocuments(source);
+
+            //Records read back are ChoDynamicObjects holding nested ChoDynamicObjects and arrays.
+            var records = ChoBSONReader.Deserialize(bson).ToList();
+            var rewritten = ChoBSONWriter.SerializeAll(records);
+
+            Assert.That(JToken.DeepEquals(new JArray(ReadRawDocuments(rewritten)), new JArray(source)), Is.True);
+        }
+
+        public interface IShape
+        {
+            double Area { get; }
+        }
+
+        public class Square : IShape
+        {
+            public double Side { get; set; }
+            public double Area => Side * Side;
+        }
+
+        public class Drawing
+        {
+            public string Name { get; set; }
+            public IShape Main => new Square { Side = 2 };
+        }
+
+        [Test]
+        public void GetOnlyMember_IsNotDeserializedOnRead()
+        {
+            var bson = Write(new[] { new Drawing { Name = "d1" } });
+            Assert.That(ReadRawDocuments(bson).Single()["Main"]["Area"].Value<double>(), Is.EqualTo(4));
+
+            //Json.NET can't create an IShape; reading must not try to, as the member can't be set anyway.
+            var back = ChoBSONReader.Deserialize<Drawing>(bson).Single();
+            Assert.That(back.Name, Is.EqualTo("d1"));
+        }
+
+        public class AddressTextConverter : IChoValueConverter
+        {
+            public object Convert(object value, Type targetType, object parameter, CultureInfo culture)
+            {
+                var parts = ((string)value).Split('|');
+                return new Address { City = parts[0], Zip = parts[1] };
+            }
+
+            public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture)
+            {
+                var address = (Address)value;
+                return address.City + "|" + address.Zip;
+            }
+        }
+
+        public class Contact
+        {
+            public int Id { get; set; }
+            public Address Home { get; set; }
+        }
+
+        [Test]
+        public void ComplexMember_WithFieldConverter_UsesItBothWays()
+        {
+            Func<ChoBSONRecordConfiguration<Contact>> config = () => new ChoBSONRecordConfiguration<Contact>()
+                .Map(c => c.Home, m => m.Configure(fc => fc.AddConverter(new AddressTextConverter())));
+
+            var bson = Write(new[] { new Contact { Id = 1, Home = new Address { City = "Oslo", Zip = "0150" } } }, config());
+            Assert.That(ReadRawDocuments(bson).Single()["Home"].Value<string>(), Is.EqualTo("Oslo|0150"));
+
+            var back = ChoBSONReader.Deserialize<Contact>(bson, config()).Single();
+            Assert.That(back.Home.City, Is.EqualTo("Oslo"));
+            Assert.That(back.Home.Zip, Is.EqualTo("0150"));
+        }
+
+        [Test]
+        public void ComplexMember_WithTypeConverter_UsesItBothWays()
+        {
+            Func<ChoBSONRecordConfiguration> config = () =>
+            {
+                var c = new ChoBSONRecordConfiguration();
+                c.RegisterTypeConverterForType<Address>(new AddressTextConverter());
+                return c;
+            };
+
+            var bson = Write(new[] { new Contact { Id = 1, Home = new Address { City = "Rome", Zip = "00100" } } }, config());
+            Assert.That(ReadRawDocuments(bson).Single()["Home"].Value<string>(), Is.EqualTo("Rome|00100"));
+
+            var back = ChoBSONReader.Deserialize<Contact>(bson, config()).Single();
+            Assert.That(back.Home.City, Is.EqualTo("Rome"));
+        }
+
+        [Test]
+        public void ReadingAndWriting_LeaveTheCallersCultureAlone()
+        {
+            var original = CultureInfo.CurrentCulture;
+            try
+            {
+                var callers = new CultureInfo("en-US");
+                CultureInfo.CurrentCulture = callers;
+                var config = new ChoBSONRecordConfiguration { Culture = new CultureInfo("fr-FR") };
+
+                var bson = ChoBSONWriter.Serialize(new Address { City = "Nice" }, config);
+                Assert.That(CultureInfo.CurrentCulture, Is.EqualTo(callers));
+
+                ChoBSONReader.Deserialize<Address>(bson, new ChoBSONRecordConfiguration { Culture = new CultureInfo("fr-FR") }).ToList();
+                Assert.That(CultureInfo.CurrentCulture, Is.EqualTo(callers));
+            }
+            finally
+            {
+                CultureInfo.CurrentCulture = original;
+            }
+        }
+
+        [Test]
+        public void BeforeRecordWrite_SuppliedDocument_RaisesAfterRecordWrite()
+        {
+            int afterCount = 0;
+            var ms = new MemoryStream();
+            using (var w = new ChoBSONWriter<Address>(ms))
+            {
+                w.BeforeRecordWrite += (o, e) => e.Source = new JObject { ["custom"] = ((Address)e.Record).City };
+                w.AfterRecordWrite += (o, e) =>
+                {
+                    afterCount++;
+                    e.Stop = afterCount == 2;
+                };
+                w.Write(new[] { new Address { City = "A" }, new Address { City = "B" }, new Address { City = "C" } });
+            }
+
+            //AfterRecordWrite ran for each supplied document, and stopping from it ended the write.
+            Assert.That(afterCount, Is.EqualTo(2));
+            Assert.That(ReadRawDocuments(ms.ToArray()).Select(d => (string)d["custom"]), Is.EqualTo(new[] { "A", "B" }));
+        }
+
+        public class Rated
+        {
+            [System.ComponentModel.DataAnnotations.Range(1, 10)]
+            public int Score { get; set; }
+        }
+
+        [Test]
+        public void MemberLevelValidation_RejectsInvalidValuesOnWrite()
+        {
+            var config = new ChoBSONRecordConfiguration { ObjectValidationMode = ChoObjectValidationMode.MemberLevel };
+            Assert.That(ChoBSONWriter.Serialize(new Rated { Score = 5 }, config), Is.Not.Empty);
+
+            var ex = Assert.Throws<ChoWriterException>(() => ChoBSONWriter.Serialize(new Rated { Score = 50 },
+                new ChoBSONRecordConfiguration { ObjectValidationMode = ChoObjectValidationMode.MemberLevel }));
+            Assert.That(ex.InnerException, Is.InstanceOf<ValidationException>());
+
+            //A Validator delegate on the field is used too.
+            var withValidator = new ChoBSONRecordConfiguration<Address> { ObjectValidationMode = ChoObjectValidationMode.MemberLevel }
+                .Map(a => a.City, m => m.Configure(fc => fc.Validator = v => !String.IsNullOrEmpty((string)v)));
+            Assert.Throws<ChoWriterException>(() => ChoBSONWriter.Serialize(new Address { City = "" }, withValidator));
+        }
+
+        [Test]
+        public void FieldSerializationFailure_IsHandledByTheFieldErrorMode()
+        {
+            var config = new ChoBSONRecordConfiguration<Address>()
+                .Map(a => a.City, m => m.CustomSerializer(v => throw new InvalidOperationException("boom")).ErrorMode(ChoErrorMode.IgnoreAndContinue))
+                .Map(a => a.Zip, m => m.CustomSerializer(v => throw new InvalidOperationException("boom")).FallbackValue("00000").ErrorMode(ChoErrorMode.ReportAndContinue));
+
+            var bson = ChoBSONWriter.Serialize(new Address { City = "Turin", Zip = "10100" }, config);
+
+            //The record is kept: the failed field is left out, or written with its fallback value.
+            var doc = ReadRawDocuments(bson).Single();
+            Assert.That(doc.Properties().Select(p => p.Name), Is.EqualTo(new[] { "Zip" }));
+            Assert.That((string)doc["Zip"], Is.EqualTo("00000"));
+        }
+
+        public class CsvListConverter : JsonConverter<List<string>>
+        {
+            public override void WriteJson(JsonWriter writer, List<string> value, JsonSerializer serializer)
+            {
+                writer.WriteValue(String.Join(",", value));
+            }
+
+            public override List<string> ReadJson(JsonReader reader, Type objectType, List<string> existingValue, bool hasExistingValue, JsonSerializer serializer)
+            {
+                return ((string)reader.Value).Split(',').ToList();
+            }
+        }
+
+        public class Labelled
+        {
+            public List<string> Labels { get; set; }
+        }
+
+        [Test]
+        public void SerializerConverters_ApplyToCollections()
+        {
+            Func<ChoBSONRecordConfiguration> config = () =>
+            {
+                var c = new ChoBSONRecordConfiguration();
+                c.JsonSerializerSettings.Converters.Add(new CsvListConverter());
+                return c;
+            };
+
+            var bson = Write(new[] { new Labelled { Labels = new List<string> { "a", "b" } } }, config());
+            Assert.That(ReadRawDocuments(bson).Single()["Labels"].Value<string>(), Is.EqualTo("a,b"));
+
+            var back = ChoBSONReader.Deserialize<Labelled>(bson, config()).Single();
+            Assert.That(back.Labels, Is.EqualTo(new[] { "a", "b" }));
+        }
+
+        [Test]
+        public void DateTimeKindHandling_AppliesToASuppliedBsonDataWriter()
+        {
+            var ms = new MemoryStream();
+            var bsonWriter = new BsonDataWriter(ms);
+            using (var w = new ChoBSONWriter<Order>(bsonWriter, new ChoBSONRecordConfiguration { DateTimeKindHandling = DateTimeKind.Unspecified }))
+                w.Write(new Order { Id = 1, Created = new DateTime(2024, 3, 4, 5, 6, 7) });
+
+            Assert.That(bsonWriter.DateTimeKindHandling, Is.EqualTo(DateTimeKind.Unspecified));
+            using var r = new BsonDataReader(new MemoryStream(ms.ToArray())) { DateTimeKindHandling = DateTimeKind.Unspecified };
+            Assert.That(JObject.Load(r)["Created"].Value<DateTime>(), Is.EqualTo(new DateTime(2024, 3, 4, 5, 6, 7)));
         }
     }
 }

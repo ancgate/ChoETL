@@ -73,7 +73,12 @@ namespace ChoETL
             Configuration = configuration;
             Init();
 
-            _bsonWriter = new Lazy<JsonWriter>(() => bsonWriter);
+            _bsonWriter = new Lazy<JsonWriter>(() =>
+            {
+                if (Configuration.DateTimeKindHandling != null)
+                    bsonWriter.DateTimeKindHandling = Configuration.DateTimeKindHandling.Value;
+                return bsonWriter;
+            });
         }
 
         private JsonWriter CreateWriter(Stream stream)

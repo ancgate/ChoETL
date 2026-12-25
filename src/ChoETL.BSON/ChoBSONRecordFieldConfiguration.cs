@@ -23,6 +23,10 @@ namespace ChoETL
             set => DeclaringMember = value;
         }
         internal bool IsDefaultValueSpecifiedInternal => IsDefaultValueSpecified;
+        /// <summary>
+        /// True when the field has a value converter, converters added with AddConverter, or property converters.
+        /// </summary>
+        internal bool HasFieldConverters => HasConverters();
 
         public ChoBSONRecordFieldConfiguration(string name) : this(name, null)
         {

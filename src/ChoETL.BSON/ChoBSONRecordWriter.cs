@@ -3,6 +3,7 @@ using Newtonsoft.Json.Linq;
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.ComponentModel.DataAnnotations;
 using System.Globalization;
 using System.Linq;
 using System.Reflection;
@@ -37,7 +38,6 @@ namespace ChoETL
             _callbackFileWrite = ChoMetadataObjectCache.CreateMetadataObject<IChoNotifyFileWrite>(recordType);
             _callbackRecordFieldWrite = ChoMetadataObjectCache.CreateMetadataObject<IChoNotifyRecordFieldWrite>(recordType);
             _callbackRecordSeriablizable = ChoMetadataObjectCache.CreateMetadataObject<IChoRecordFieldSerializable>(recordType);
-            System.Threading.Thread.CurrentThread.CurrentCulture = Configuration.Culture;
         }
 
         internal void EndWrite(JsonWriter writer)
@@ -109,6 +109,9 @@ namespace ChoETL
                         {
                             //The handler supplied the document to write.
                             doc.WriteTo(bw);
+
+                            if (!RaiseAfterRecordWrite(record, _index, doc))
+                                yield break;
                         }
                         else
                         {
@@ -198,16 +201,24 @@ namespace ChoETL
             return record as IDictionary<string, object> ?? record.ToDynamicObject() as IDictionary<string, object>;
         }
 
-        private IEnumerable<ChoBSONRecordFieldConfiguration> GetFields(IDictionary<string, object> dict)
+        private struct FieldKey
+        {
+            public string Key;
+            public ChoBSONRecordFieldConfiguration Config;
+        }
+
+        private IEnumerable<FieldKey> GetFields(IDictionary<string, object> dict)
         {
             if (dict != null && Configuration.AreFieldsAutoDiscovered)
             {
-                //Fields were discovered from the data: every record contributes its own keys.
+                //Fields were discovered from the data: every record contributes its own keys, written exactly
+                //as they are (field names are trimmed).
                 foreach (var key in dict.Keys.ToArray())
                 {
-                    var fc = Configuration.GetFieldConfigurationForKey(key);
-                    if (fc != null)
-                        yield return fc;
+                    if (key == null || Configuration.IgnoredFields.Contains(key))
+                        continue;
+
+                    yield return new FieldKey { Key = key, Config = Configuration.GetFieldConfigurationForKey(key) };
                 }
             }
             else
@@ -215,27 +226,34 @@ namespace ChoETL
                 foreach (var fc in Configuration.BSONRecordFieldConfigurations)
                 {
                     if (!Configuration.IgnoredFields.Contains(fc.Name))
-                        yield return fc;
+                        yield return new FieldKey { Key = fc.Name, Config = fc };
                 }
             }
         }
 
         object fieldValue = null;
-        ChoBSONRecordFieldConfiguration fieldConfig = null;
 
         private bool ToDocument(long index, object rec, out JObject doc)
         {
             doc = new JObject();
 
             IDictionary<string, object> dict = Configuration.IsDynamicObjectInternal ? ToDictionary(rec) : null;
-            PropertyInfo pi = null;
+            bool keepKeys = dict != null && Configuration.AreFieldsAutoDiscovered;
 
-            foreach (var fc in GetFields(dict).ToArray())
+            foreach (var field in GetFields(dict).ToArray())
             {
-                fieldConfig = fc;
-                string name = fc.Name;
+                var fc = field.Config;
+                string name = field.Key;
+                PropertyInfo pi = null;
                 fieldValue = null;
-                pi = null;
+
+                //A key that can't have a field of its own (an empty name, or one that equals another key once
+                //trimmed) is written as it is, rather than lost.
+                if (fc == null)
+                {
+                    doc[name] = ToJToken(dict[name]);
+                    continue;
+                }
 
                 if (Configuration.IsDynamicObjectInternal)
                 {
@@ -285,6 +303,9 @@ namespace ChoETL
                 if (!RaiseBeforeRecordFieldWrite(rec, index, name, ref fieldValue))
                     return false;
 
+                //Conversion, validation, serialization and building the value all happen here, so a failure in any of
+                //them is handled by the field's error mode, fallback value and RecordFieldWriteError handler.
+                JToken token = null;
                 try
                 {
                     if (Configuration.ValueConverterBack != null)
@@ -296,11 +317,15 @@ namespace ChoETL
                     else if (NeedsConversion(fc, fieldValue))
                         rec.GetNConvertMemberValue(name, fc, Configuration.Culture, ref fieldValue, true, config: Configuration);
 
-                    if ((Configuration.ObjectValidationMode & ChoObjectValidationMode.MemberLevel) == ChoObjectValidationMode.MemberLevel)
-                        rec.DoMemberLevelValidation(name, fc, Configuration.ObjectValidationMode, fieldValue);
+                    ValidateMember(name, fc, fieldValue);
 
                     if (!RaiseAfterRecordFieldWrite(rec, index, name, fieldValue))
                         return false;
+
+                    if (!Serialize(rec, index, name, fc, ref fieldValue))
+                        continue;
+
+                    token = ToJToken(fieldValue);
                 }
                 catch (ChoParserException)
                 {
@@ -310,6 +335,7 @@ namespace ChoETL
                 {
                     if (Configuration.ThrowAndStopOnMissingField)
                         throw;
+                    continue;
                 }
                 catch (Exception ex)
                 {
@@ -320,26 +346,21 @@ namespace ChoETL
 
                     try
                     {
+                        bool hasValue;
                         if (Configuration.IsDynamicObjectInternal)
-                        {
-                            if (dict.GetFallbackValue(name, fc, Configuration.Culture, Configuration, ref fieldValue))
-                                dict.DoMemberLevelValidation(name, fc, Configuration.ObjectValidationMode, fieldValue);
-                            else if (dict.GetDefaultValue(name, fc, Configuration.Culture, Configuration, ref fieldValue))
-                                dict.DoMemberLevelValidation(name, fc, Configuration.ObjectValidationMode, fieldValue);
-                            else
-                                throw new ChoWriterException($"Failed to write '{fieldValue}' value for '{fc.FieldName}' member.", ex);
-                        }
+                            hasValue = dict.GetFallbackValue(name, fc, Configuration.Culture, Configuration, ref fieldValue)
+                                || dict.GetDefaultValue(name, fc, Configuration.Culture, Configuration, ref fieldValue);
                         else if (pi != null)
-                        {
-                            if (rec.GetFallbackValue(name, fc, Configuration.Culture, Configuration, ref fieldValue))
-                                rec.DoMemberLevelValidation(name, fc, Configuration.ObjectValidationMode, fieldValue);
-                            else if (rec.GetDefaultValue(name, fc, Configuration.Culture, Configuration, ref fieldValue))
-                                rec.DoMemberLevelValidation(name, fc, Configuration.ObjectValidationMode, fieldValue);
-                            else
-                                throw new ChoWriterException($"Failed to write '{fieldValue}' value for '{fc.FieldName}' member.", ex);
-                        }
+                            hasValue = rec.GetFallbackValue(name, fc, Configuration.Culture, Configuration, ref fieldValue)
+                                || rec.GetDefaultValue(name, fc, Configuration.Culture, Configuration, ref fieldValue);
                         else
+                            hasValue = false;
+
+                        if (!hasValue)
                             throw new ChoWriterException($"Failed to write '{fieldValue}' value for '{fc.FieldName}' member.", ex);
+
+                        ValidateMember(name, fc, fieldValue);
+                        token = ToJToken(fieldValue);
                     }
                     catch (Exception innerEx)
                     {
@@ -349,58 +370,104 @@ namespace ChoETL
                                 continue;
                             else if (!RaiseRecordFieldWriteError(rec, index, name, ref fieldValue, ex))
                                 throw new ChoWriterException($"Failed to write '{fieldValue}' value of '{name}' member.", ex);
+
+                            //The handler supplied the value to write.
+                            token = ToJToken(fieldValue);
                         }
                         else
                             throw new ChoWriterException("Failed to use '{0}' fallback value for '{1}' member.".FormatString(fieldValue, name), innerEx);
                     }
                 }
 
-                if (fc.CustomSerializer != null)
-                    fieldValue = fc.CustomSerializer(fieldValue);
-                else if (RaiseRecordFieldSerialize(rec, index, name, ref fieldValue))
-                {
-                }
-                else if (fc.PropCustomSerializer != null)
-                    fieldValue = ChoCustomSerializer.Serialize(fieldValue, typeof(object), fc.PropCustomSerializer, fc.PropCustomSerializerParams, Configuration.Culture, fc.Name);
-
-                if (fieldValue == null)
-                {
-                    switch (Configuration.NullValueHandling)
-                    {
-                        case ChoNullValueHandling.Ignore:
-                            continue;
-                        case ChoNullValueHandling.Empty:
-                            if (fc.FieldType == typeof(string))
-                                fieldValue = String.Empty;
-                            break;
-                        case ChoNullValueHandling.Default:
-                            Type valueType = fc.FieldType == null ? null : fc.FieldType.GetUnderlyingType();
-                            if (valueType != null && valueType.IsValueType)
-                                fieldValue = ChoActivator.CreateInstance(valueType);
-                            break;
-                        default:
-                            if (fc.NullValue != null)
-                                fieldValue = fc.NullValue;
-                            break;
-                    }
-                }
-
-                doc[fc.FieldName] = ToJToken(fieldValue);
+                doc[keepKeys ? name : fc.FieldName] = token;
             }
 
             return true;
         }
 
         /// <summary>
-        /// Simple values go through the member's type converters and format; complex values are written as
-        /// they are, unless the member has converters of its own.
+        /// Simple values go through the member's type converters and format. Complex values are written as they
+        /// are, unless the member or its type has converters of its own.
         /// </summary>
-        private static bool NeedsConversion(ChoBSONRecordFieldConfiguration fc, object value)
+        private bool NeedsConversion(ChoBSONRecordFieldConfiguration fc, object value)
         {
-            if (value == null || fc.FieldType == null || fc.FieldType == typeof(object))
+            if (value == null)
+                return false;
+            if (fc.HasFieldConverters || !fc.FormatText.IsNullOrWhiteSpace())
+                return true;
+            if (fc.FieldType == null || fc.FieldType == typeof(object))
                 return false;
 
-            return value.GetType().IsSimple() || !fc.FormatText.IsNullOrWhiteSpace() || !fc.PropConvertersInternal.IsNullOrEmpty();
+            return value.GetType().IsSimple() || Configuration.HasTypeConverters(fc.FieldType, value);
+        }
+
+        /// <summary>
+        /// Member-level validation of the value being written: the field's Validator, its Validators, or the
+        /// validation attributes of the member it maps.
+        /// </summary>
+        private void ValidateMember(string name, ChoBSONRecordFieldConfiguration fc, object value)
+        {
+            if ((Configuration.ObjectValidationMode & ChoObjectValidationMode.MemberLevel) != ChoObjectValidationMode.MemberLevel)
+                return;
+
+            if (fc.Validator != null)
+            {
+                bool isValid;
+                try
+                {
+                    isValid = fc.Validator(value);
+                }
+                catch (Exception ex)
+                {
+                    throw new ValidationException("Failed to validate '{0}' member.".FormatString(name), ex);
+                }
+                if (!isValid)
+                    throw new ValidationException("Failed to validate '{0}' member.".FormatString(name));
+                return;
+            }
+
+            var validators = fc.Validators;
+            if (validators.IsNullOrEmpty() && fc.PropertyDescriptorInternal != null)
+                validators = ChoTypeDescriptor.GetPropetyAttributes<ValidationAttribute>(fc.PropertyDescriptorInternal).ToArray();
+            if (!validators.IsNullOrEmpty())
+                ChoValidator.ValidateFor(value, name, validators);
+        }
+
+        /// <summary>
+        /// Applies the field's custom serializer and the null value handling. Returns false when the field is left out.
+        /// </summary>
+        private bool Serialize(object rec, long index, string name, ChoBSONRecordFieldConfiguration fc, ref object value)
+        {
+            if (fc.CustomSerializer != null)
+                value = fc.CustomSerializer(value);
+            else if (RaiseRecordFieldSerialize(rec, index, name, ref value))
+            {
+            }
+            else if (fc.PropCustomSerializer != null)
+                value = ChoCustomSerializer.Serialize(value, typeof(object), fc.PropCustomSerializer, fc.PropCustomSerializerParams, Configuration.Culture, fc.Name);
+
+            if (value != null)
+                return true;
+
+            switch (Configuration.NullValueHandling)
+            {
+                case ChoNullValueHandling.Ignore:
+                    return false;
+                case ChoNullValueHandling.Empty:
+                    if (fc.FieldType == typeof(string))
+                        value = String.Empty;
+                    break;
+                case ChoNullValueHandling.Default:
+                    Type valueType = fc.FieldType == null ? null : fc.FieldType.GetUnderlyingType();
+                    if (valueType != null && valueType.IsValueType)
+                        value = ChoActivator.CreateInstance(valueType);
+                    break;
+                default:
+                    if (fc.NullValue != null)
+                        value = fc.NullValue;
+                    break;
+            }
+            return true;
         }
 
         private JToken ToJToken(object value)
@@ -412,36 +479,7 @@ namespace ChoETL
             if (token != null)
                 return token;
 
-            IDictionary<string, object> dict = value as IDictionary<string, object>;
-            if (dict != null)
-            {
-                var obj = new JObject();
-                foreach (var kvp in dict)
-                    obj[kvp.Key] = ToJToken(kvp.Value);
-                return obj;
-            }
-
-            IDictionary dict1 = value as IDictionary;
-            if (dict1 != null)
-            {
-                var obj = new JObject();
-                foreach (DictionaryEntry kvp in dict1)
-                    obj[Convert.ToString(kvp.Key, CultureInfo.InvariantCulture)] = ToJToken(kvp.Value);
-                return obj;
-            }
-
-            if (value is string || value is byte[])
-                return new JValue(value);
-
-            IEnumerable list = value as IEnumerable;
-            if (list != null)
-            {
-                var array = new JArray();
-                foreach (var item in list)
-                    array.Add(ToJToken(item));
-                return array;
-            }
-
+            //Dictionaries, dynamic objects and collections included, so converters registered on the serializer apply.
             return JToken.FromObject(value, Configuration.JsonSerializer);
         }
 
