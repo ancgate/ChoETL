@@ -29,6 +29,7 @@
     <ProjectReference Include="..\..\ChoETL.JSON.NETStandard\ChoETL.JSON.NETStandard.csproj" />
     <ProjectReference Include="..\..\ChoETL.Parquet\ChoETL.Parquet.csproj" />
     <ProjectReference Include="..\..\ChoETL.Yaml\ChoETL.Yaml.csproj" />
+    <ProjectReference Include="..\..\ChoETL.BSON\ChoETL.BSON.csproj" />
   </ItemGroup>
 
 </Project>
