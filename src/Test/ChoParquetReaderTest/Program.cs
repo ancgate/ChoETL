@@ -362,7 +362,9 @@ CGO9650,Comercial Tecnipak Ltda,7/11/2016 12:00:00 AM +00:00,80000,56531508-89c0
             Stopwatch w = new Stopwatch();
             w.Start();
 
+#if !NET8_0_OR_GREATER //Parquet.Net 5+ (used on net8.0+) has no table API
             var table = ParquetReader.ReadTableFromFileAsync(testFile);
+#endif
             w.Stop();
             w.Elapsed.Print();
 

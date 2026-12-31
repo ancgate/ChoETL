@@ -1,6 +1,5 @@
 ﻿using Newtonsoft.Json;
 using Parquet;
-using Parquet.Data;
 using Parquet.Schema;
 using System;
 using System.Collections;
@@ -81,7 +80,7 @@ namespace ChoETL
 
             RaiseEndLoad(sr);
         }
-        private IEnumerable<List<DataColumn[]>> ReadObjectsByRowGroup(ParquetReader sr, Func<object, bool?> filterFunc = null)
+        private IEnumerable<List<ChoParquetDataColumn[]>> ReadObjectsByRowGroup(ParquetReader sr, Func<object, bool?> filterFunc = null)
         {
             DataField[] dataFields = sr.Schema.GetDataFields();
 
@@ -90,13 +89,12 @@ namespace ChoETL
                 if (RaiseBeforeRowGroupLoad(i, null))
                     continue;
 
-                List<DataColumn[]> rowGroup = new List<DataColumn[]>();
+                List<ChoParquetDataColumn[]> rowGroup = new List<ChoParquetDataColumn[]>();
                 using (ParquetRowGroupReader groupReader = sr.OpenRowGroupReader(i))
                 {
-                    List<DataColumn> columns = new List<DataColumn>();
-                    //var dc = dataFields.Select(groupReader.ReadColumnAsync).ToArray();
+                    List<ChoParquetDataColumn> columns = new List<ChoParquetDataColumn>();
                     foreach (var df in dataFields)
-                        columns.Add(ChoAsyncHelper.RunSync<DataColumn>(() => groupReader.ReadColumnAsync(df)));
+                        columns.Add(ChoParquetNetAdapter.ReadColumn(groupReader, df));
 
                     rowGroup.Add(columns.ToArray());
                 }
@@ -105,7 +103,7 @@ namespace ChoETL
             }
         }
 
-        private IEnumerable<DataColumn[]> ReadAllObjects(ParquetReader sr, Func<object, bool?> filterFunc = null)
+        private IEnumerable<ChoParquetDataColumn[]> ReadAllObjects(ParquetReader sr, Func<object, bool?> filterFunc = null)
         {
             DataField[] dataFields1 = sr.Schema.Fields.ToArray().OfType<DataField>().ToArray(); //sr.Schema.GetDataFields();
             DataField[] dataFields = dataFields1.Where(f => !Configuration.IgnoredFields.Any(ig => ig == f.Name)).ToArray();
@@ -120,7 +118,7 @@ namespace ChoETL
                     {
                         try
                         {
-                            return ChoAsyncHelper.RunSync<DataColumn>(() => groupReader.ReadColumnAsync(f));
+                            return ChoParquetNetAdapter.ReadColumn(groupReader, f);
                         }
                         catch (Exception ex)
                         {
@@ -136,7 +134,7 @@ namespace ChoETL
             }
         }
 
-        private long GetDataLength(DataColumn[] dc)
+        private long GetDataLength(ChoParquetDataColumn[] dc)
         {
             long _dataLength = 0;
             for (int j = 0; j < dc.Length; j++)
@@ -151,7 +149,7 @@ namespace ChoETL
             return _dataLength;
         }
 
-        private IEnumerable<IDictionary<string, object>> Unpack(DataColumn[] dc)
+        private IEnumerable<IDictionary<string, object>> Unpack(ChoParquetDataColumn[] dc)
         {
             long index = 0;
             long dataLength = GetDataLength(dc);
@@ -185,7 +183,7 @@ namespace ChoETL
                 value;
         }
 
-        private IEnumerable<object> AsEnumerable(IEnumerable<DataColumn[]> dataColumns, TraceSwitch traceSwitch, Func<object, bool?> filterFunc = null)
+        private IEnumerable<object> AsEnumerable(IEnumerable<ChoParquetDataColumn[]> dataColumns, TraceSwitch traceSwitch, Func<object, bool?> filterFunc = null)
         {
             TraceSwitch = traceSwitch;
 
@@ -1021,7 +1019,7 @@ namespace ChoETL
             return false;
         }
 
-        private bool RaiseBeforeRowGroupLoad(int index, List<DataColumn[]> records)
+        private bool RaiseBeforeRowGroupLoad(int index, List<ChoParquetDataColumn[]> records)
         {
             ChoRowGroupEventArgs rowGroupEventArg = new ChoRowGroupEventArgs(index, records);
             EventHandler<ChoRowGroupEventArgs> rowGroupEvent = BeforeRowGroupLoad;
@@ -1031,7 +1029,7 @@ namespace ChoETL
             return rowGroupEventArg.Skip;
         }
 
-        private bool RaiseAfterRowGroupLoaded(int index, List<DataColumn[]> records)
+        private bool RaiseAfterRowGroupLoaded(int index, List<ChoParquetDataColumn[]> records)
         {
             ChoRowGroupEventArgs rowGroupEventArg = new ChoRowGroupEventArgs(index, records);
             EventHandler<ChoRowGroupEventArgs> rowGroupEvent = AfterRowGroupLoaded;

@@ -36,8 +36,24 @@ namespace ChoETL
         {
             get;
         }
+#if NET8_0_OR_GREATER
+        //Parquet.Net 6 reads the compression settings from ParquetOptions. Forward to it, so setting them here or through
+        //ParquetOptions(o => ...) gives the same result. The constructor keeps ChoETL's defaults (None, Optimal), not
+        //Parquet.Net 6's (Snappy, SmallestSize), so output is the same on every target framework (#332).
+        public CompressionMethod CompressionMethod
+        {
+            get => ParquetOptions.CompressionMethod;
+            set => ParquetOptions.CompressionMethod = value;
+        }
+        public CompressionLevel CompressionLevel
+        {
+            get => ParquetOptions.CompressionLevel;
+            set => ParquetOptions.CompressionLevel = value;
+        }
+#else
         public CompressionMethod CompressionMethod { get; set; }
         public CompressionLevel CompressionLevel { get; set; }
+#endif
         public IReadOnlyDictionary<string, string> CustomMetadata { get; set; }
         public long RowGroupSize { get; set; } = 5000;
         public Func<Type, Type> MapParquetType { get; set; }
@@ -245,6 +261,10 @@ namespace ChoETL
         {
             UseNestedKeyFormat = false;
             ParquetOptions = new ParquetOptions();
+#if NET8_0_OR_GREATER
+            ParquetOptions.CompressionMethod = CompressionMethod.None;
+            ParquetOptions.CompressionLevel = CompressionLevel.Optimal;
+#endif
             ParquetRecordFieldConfigurations = new List<ChoParquetRecordFieldConfiguration>();
             RowGroupSize = 0;
             if (recordType != null)

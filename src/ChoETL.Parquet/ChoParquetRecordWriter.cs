@@ -1,7 +1,5 @@
-﻿using Apache.Arrow;
-using Newtonsoft.Json;
+﻿using Newtonsoft.Json;
 using Parquet;
-using Parquet.Data;
 using Parquet.Schema;
 using System;
 using System.Collections;
@@ -82,7 +80,7 @@ namespace ChoETL
             if (sw != null)
             {
                 WriteAllRecords(sw);
-                if (parquetWriter != null) parquetWriter.Dispose();
+                ChoParquetNetAdapter.Dispose(parquetWriter);
                 RaiseEndWrite(sw);
             }
         }
@@ -148,8 +146,7 @@ namespace ChoETL
                 {
                     foreach (KeyValuePair<string, ChoParquetRecordFieldConfiguration> kvp in Configuration.RecordFieldConfigurationsDict.OrderBy(kvp => kvp.Value.Priority))
                     {
-                        var column = new DataColumn(sf[kvp.Key], Cast(GetFieldValues(kvp.Key, kvp.Value.FieldType), GetColumnType(kvp.Key, kvp.Value.FieldType)));
-                        ChoAsyncHelper.RunSync(() => groupWriter.WriteColumnAsync(column));
+                        ChoParquetNetAdapter.WriteColumn(groupWriter, sf[kvp.Key], Cast(GetFieldValues(kvp.Key, kvp.Value.FieldType), GetColumnType(kvp.Key, kvp.Value.FieldType)));
                     }
                 }
             }
@@ -201,14 +198,7 @@ namespace ChoETL
             else
                 schema = Configuration.Schema;
 
-            //var parquetWriter = new ParquetWriter(schema, sw.BaseStream, Configuration.ParquetOptions, Configuration.Append);
-            var parquetWriter = ChoAsyncHelper.RunSync<ParquetWriter>(() => ParquetWriter.CreateAsync(schema, sw.BaseStream, Configuration.ParquetOptions, Configuration.Append));
-            parquetWriter.CompressionMethod = Configuration.CompressionMethod;
-            parquetWriter.CompressionLevel = Configuration.CompressionLevel;
-            if (Configuration.CustomMetadata != null)
-                parquetWriter.CustomMetadata = Configuration.CustomMetadata;
-
-            return parquetWriter;
+            return ChoParquetNetAdapter.CreateWriter(schema, sw.BaseStream, Configuration);
         }
 
         private Type GetParquetType(Type type, bool asRaw = false)

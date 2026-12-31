@@ -4,11 +4,11 @@ All **76 open issues** on https://github.com/Cinchoo/ChoETL/issues (as of 2026-1
 
 | Status | Meaning | Count |
 |---|---|---|
-| **FIXED** | Reproduced and fixed in this branch, with a regression test in `src/Test/ChoETL.Tests` (or a build/packaging change) | 30 |
+| **FIXED** | Reproduced and fixed in this branch, with a regression test in `src/Test/ChoETL.Tests` (or a build/packaging change) | 31 |
 | **VERIFIED** | Already fixed upstream; a regression test confirms it on current source | 18 |
 | **ANSWERED** | Usage question or by-design behaviour; the answer is below, no code change | 15 |
 | **PARTIAL** | Part fixed or verified, part needs the reporter's data or more work | 1 |
-| **DEFERRED** | Feature work too large for this pass (see "Deferred work") | 11 |
+| **DEFERRED** | Feature work too large for this pass (see "Deferred work") | 10 |
 | **N/A** | Not a code issue | 1 |
 
 Attachments: for the second pass the reporters' attachments were downloaded and used (#303 `result.json`, #325 `Sample.json`, #206 patch, #173 project files). dotnetfiddle links and screenshots could not be reached from the build environment.
@@ -19,7 +19,7 @@ Regression safety: the upstream test suites (CSV reader/writer, JSON reader/writ
 
 | # | Title | Status | Notes |
 |---|---|---|---|
-| 332 | Upgrade Parquet.NET to v6+ | DEFERRED | Parquet.Net 5/6 only ship net8.0/net10.0 builds and removed `DataColumn`, which ChoETL exposes publicly (`ChoRowGroupEventArgs`). See "Deferred work". Moved to Parquet.Net 4.25.0 (latest 4.x). |
+| 332 | Upgrade Parquet.NET to v6+ | FIXED | net8.0 and net10.0 use Parquet.Net 6.1.0; netstandard2.0 and net6.0 stay on Parquet.Net 4.25.0 (Parquet.Net 5+ has no builds for them). `ChoRowGroupEventArgs.Records` changed type (public API change). Values and file layout match 4.25. Measured speed and memory barely change, because ChoETL's own record handling dominates. See "Parquet.Net 6 (#332)". |
 | 331 | Snappier 1.1.1 vulnerable | FIXED | Direct `Snappier 1.3.3` reference overrides the transitive 1.1.1 (pulled in via IronCompress). NuGet audit (transitive) is enabled and reports no vulnerable packages. |
 | 328 | Migrate System.Data.SqlClient to Microsoft.Data.SqlClient | FIXED | Every target uses Microsoft.Data.SqlClient 6.1.8. Previously only net8+ did, so the `Bcp(SqlConnection, ...)` overloads took *different* types per framework. Only the EF6-based SqlServer plugin still pulls System.Data.SqlClient, because EntityFramework 6 itself depends on it. |
 | 267 | Vulnerability in System.Data.SqlClient | FIXED | Same as #328: no longer a dependency of the core, JSON, Parquet or YAML packages. |
@@ -141,6 +141,81 @@ Regression safety: the upstream test suites (CSV reader/writer, JSON reader/writ
 11. **Fixed-length `EmptyLineFound`** handlers now run; their `Continue` value decides whether the empty line is skipped. Before, `ChoFixedLengthReader` hid the base event and never raised it.
 12. **`ChoXmlReader.LoadXElements`** returns each record once. It used to return every record twice.
 13. **Manifold `NotifyRecordReadType` / `NotifyRecordWriteType`** now take effect. Before, the callback objects were never created.
+14. **Parquet.Net 6 on net8.0/net10.0 (#332)**: `ChoRowGroupEventArgs.Records` is `List<ChoParquetDataColumn[]>` (was `List<Parquet.Data.DataColumn[]>`). Code that calls Parquet.Net directly must follow the Parquet.Net 6 API on those targets. See "Parquet.Net 6 (#332)".
+
+## Parquet.Net 6 (#332)
+
+Parquet.Net 5 and later only ship net8.0 and net10.0 builds, so ChoETL.Parquet uses two Parquet.Net versions:
+
+| Target | Parquet.Net | Notes |
+|---|---|---|
+| net8.0, net10.0 | 6.1.0 | brings Snappier 1.3.1 (NuGet audit reports no known vulnerability); no Microsoft.Data.Analysis / Apache.Arrow dependency |
+| netstandard2.0, net6.0 | 4.25.0 | plus the Snappier 1.3.3 override (#331) |
+
+The version choice is in `ChoETL.Parquet.csproj` (`IsTargetFrameworkCompatible(..., 'net8.0')`). `ChoParquetNetAdapter.cs` is the only code that knows which Parquet.Net it is compiled against.
+
+### Public API change
+
+`ChoRowGroupEventArgs.Records` (the `BeforeRowGroupLoad` / `AfterRowGroupLoaded` events) is now `List<ChoParquetDataColumn[]>` on every target. It used to be `List<Parquet.Data.DataColumn[]>`, and Parquet.Net 5 removed that type. `ChoParquetDataColumn` has the members handlers normally use, under the same names: `Field` (`DataField`), `Data` (`Array`), `RepetitionLevels` and `HasRepetitions`. Most handlers only need the type name changed:
+
+```csharp
+reader.AfterRowGroupLoaded += (o, e) =>
+{
+    foreach (ChoParquetDataColumn[] columns in e.Records)   // was Parquet.Data.DataColumn[]
+        foreach (var column in columns)
+            Console.WriteLine($"{column.Field.Name}: {column.Data.Length} values");
+};
+```
+
+`Data` has the same shape as `DataColumn.Data` had: one entry per value, with nulls in place. It is `T[]` for required columns, `T?[]` for nullable value columns, `string[]` for text and `byte[][]` for binary. `DataColumn`'s other members (`DefinedData`, `DefinitionLevels`, `Statistics`, `AsSpan`) have no equivalent.
+
+### Kept the same as Parquet.Net 4
+
+The adapter keeps ChoETL's output the same as with 4.25. It does this where Parquet.Net 6 changed a default or a returned type:
+
+- **Compression**: Parquet.Net 6 reads `CompressionMethod`/`CompressionLevel` from `ParquetOptions`. On net8.0+, `ChoParquetRecordConfiguration.CompressionMethod` and `CompressionLevel` forward to `ParquetOptions`, so `CompressionMethod = Gzip` and `ParquetOptions(o => o.CompressionMethod = Gzip)` give the same result. ChoETL's defaults stay `None`/`Optimal`; Parquet.Net 6 on its own would use `Snappy`/`SmallestSize`.
+- **Encodings**: Parquet.Net 6 writes every column PLAIN unless `ParquetOptions.ColumnEncodingHints` says otherwise. Parquet.Net 4 used dictionary encoding for text and DELTA_BINARY_PACKED for int/long by default. ChoETL adds those hints for the columns it writes, unless the caller has already set a hint for that column. Without them, an uncompressed 300k-row test file grew from 7,238 KiB to 12,180 KiB. With them it is 7,238 KiB again, with the same size for every column.
+- **INT96 timestamps** (ChoETL's own `DateTime` columns; also Spark, Impala and pandas legacy files): read as `DateTimeKind.Utc`, as with 4.25. Parquet.Net 6 returns them as `Unspecified`, with the same ticks.
+- **TIME_MILLIS / TIME_MICROS columns**: read as `TimeSpan`, as with 4.25. Parquet.Net 6 returns the raw `int` (milliseconds) or `long` (microseconds) since midnight. A TIME logical type without a converted type, such as TIME(NANOS), stays the raw value, as it did with 4.25.
+- **Repeated / LIST columns**: read as with 4.25, with all values and their repetition levels. Parquet.Net 6.1's own nullable `ReadAsync` overloads size their buffers by row count, so they fail on these columns. The adapter reads through `ReadRawAsync` instead.
+- **Strings from dictionary-encoded columns**: one `string` per dictionary entry, as with 4.25, not one per row.
+
+Unchanged on every target, for the record: `decimal` is not a CLR primitive, so ChoETL writes `decimal` members as text columns. The decimal changes in Parquet.Net 5/6 therefore only affect reading. Reading DECIMAL columns (INT64 and FIXED_LEN_BYTE_ARRAY) gives the same values on both versions.
+
+### Different when using Parquet.Net directly on net8.0+
+
+ChoETL's public API exposes Parquet.Net types (`ParquetOptions`, `ParquetSchema`, `DataField`, `CompressionMethod`, the `ChoParquetReader(ParquetReader)` constructor). On net8.0 and net10.0 those are Parquet.Net 6 types:
+
+- `ParquetReader` and `ParquetWriter` are `IAsyncDisposable` only. Use `await using`, or `DisposeAsync()`.
+- `DataField.ClrType` is `ReadOnlyMemory<char>` for text columns and `ReadOnlyMemory<byte>` for binary columns (4.x: `string`, `byte[]`). This also shows in `ChoParquetDataColumn.Field.ClrType`; `Data` is still `string[]` / `byte[][]`.
+- `ParquetOptions.UseDictionaryEncoding`, `UseDeltaBinaryPackedEncoding` and `UseTimeOnlyTypeForTimeMillis/Micros` are gone; use `ColumnEncodingHints`. `ParquetWriter.CompressionMethod`/`CompressionLevel` moved to `ParquetOptions`. The table API (`ParquetReader.ReadTableFromFileAsync`, `Parquet.Rows`) is gone.
+- Parquet.Net 6 maps some column types differently when reading files from other writers. This comes from its schema decoder and was not changed here: a STRING/ENUM logical type without the UTF8 converted type is read as text (4.x: `byte[]`); FLOAT16 as `Half`; INTEGER logical types are honoured; `ParquetOptions.UseBigDecimal` is new.
+
+### Verification
+
+- `dotnet build src/ChoETL.NETStandard.sln -c Release`: all four targets, 0 warnings. The .nupkg has the per-target dependency groups shown above.
+- `src/Test/ChoETL.Tests` (net8.0, net10.0, Parquet.Net 6): 79 tests pass, 11 of them new for #332 (`Issue332_*`). They cover nullable value types, DBNull from `DataTable`/`IDataReader`, DateTime instants and kinds (INT96, TIMESTAMP, DATE), type widening with `WithMaxScanRows`, the row-group events, compression forwarding, encodings, TIME and repeated columns. They also pass with `TZ=America/New_York` and `TZ=Asia/Kolkata`. Disabling the INT96/TIME handling makes four of them fail.
+- Upstream `src/Test/ChoParquetWriterTest` and `ChoParquetReaderTest`, compiled as net8.0 NUnit projects against the SDK libraries: identical per-test results before (4.25) and after (6.1). 34 pass, 10 fail and 2 are skipped, both times. The 10 failures are the same before and after, with identical messages: LocalDB is not available on Linux (4), a file name that differs in case (1), expected strings that assume a particular culture or time zone (4: date and currency formats, a `\/Date(...)\/` offset) and nested arrays (#285, 1). One line of `ChoParquetReaderTest` (the `LoadTest` helper, not a test) uses the removed table API and is now compiled only for targets before net8.0.
+- A side-by-side probe wrote and read the same data through ChoETL on both Parquet.Net versions, in three time zones. It covered POCOs with every supported member type, CSV/dynamic widening, `DataTable`/`IDataReader` DBNull, the DateTime options, every compression method, row groups and row-group events, append, decimals and the repository's .parquet files (including the 11 MB `ships.parquet`, 37,935 rows). It also read files with TIME, TIMESTAMP (UTC and local), DATE, INT96, DECIMAL, UUID, repeated and LIST columns. Values, DateTime kinds, schemas, codecs and per-column file sizes are identical. The only differences are the Parquet.Net type names listed above.
+
+### Performance and memory
+
+#332 asked for the upgrade for speed and memory. Measured on .NET 8, same ChoETL code, median of 3 warm runs on a shared container (timings vary by about ±10% between runs):
+
+| Scenario | Parquet.Net 4.25 | Parquet.Net 6.1 |
+|---|---|---|
+| Write 300k POCO rows (5 columns) | 5.4–5.9 s, 1,297 MiB allocated | 5.4–5.8 s, 1,223 MiB |
+| Read them as dynamic records | 3.0–3.3 s, 1,513 MiB | 3.1–3.6 s, 1,499 MiB |
+| Read them as POCOs | 1.2–1.5 s, 574 MiB | 1.2–1.5 s, 560 MiB |
+| Read `ships.parquet` (37,935 rows, string-heavy) | 7.6–9.2 s, 1,345 MiB | 7.2–8.8 s, 1,414 MiB |
+| Column decoding only for `ships.parquet` (row-group events, records skipped) | 148–165 ms, 111 MiB | 220–235 ms, 175–179 MiB |
+
+End to end, the two versions are within measurement noise. Parquet.Net's column decoding is only about 2–3% of the time; ChoETL's per-record work (dictionaries, type conversion, `ChoDynamicObject`) is the rest. Real gains need work in that pipeline, not in Parquet.Net. For text-heavy columns, Parquet.Net 6.1 decodes more slowly and allocates more than 4.25, because it decodes into an intermediate UTF-16 buffer before the string is created. Its own `ReadAsync(DataField, Memory<string>)` is slower still (about 220 MiB for the same file). Reusing strings for dictionary-encoded columns brings the adapter from 227 MiB down to 175–179 MiB.
+
+### Found while testing, not changed (same on every target)
+
+- Writing a `ChoCurrency` member throws `RuntimeBinderException: Operator '==' is ambiguous on operands of type 'ChoETL.ChoCurrency' and '<null>'`. The cause is the `rec[key] == null` checks in `ChoParquetRecordWriter.GetFieldValues`.
+- `TreatDateTimeAsDateTimeOffset(true, offset)` throws for `DateTimeKind.Local` values whose UTC offset differs from `offset`. West of UTC it also throws for `DateTime.MinValue`.
 
 ## Compiler warnings
 
@@ -164,10 +239,5 @@ APIs that do nothing on .NET 5+ (`PrepareConstrainedRegions`, `GlobalAssemblyCac
 
 ## Deferred work
 
-* **Parquet.Net 6 (#332)**: only for net8.0/net10.0 (netstandard2.0/net6.0 must stay on 4.x). Steps:
-  - replace `DataColumn` reads/writes with `ReadAsync<T>`/`WriteAsync<T>`, dispatched by field CLR type;
-  - move `CompressionMethod` into `ParquetOptions`;
-  - add a ChoETL-owned column type for `ChoRowGroupEventArgs.Records`, which is a public API break;
-  - re-baseline the Parquet tests for v6's DateTime/decimal semantics.
 * **Nested Parquet (#139, #159, #285)**: map lists and objects to `ListField`/`StructField` instead of flattening.
 * **BSON plugin**: `src/ChoETL.BSON` did not compile before these changes either (it references Avro types and has access-modifier errors). It is retargeted but still excluded from the solution.
